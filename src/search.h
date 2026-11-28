@@ -130,6 +130,7 @@ struct Stack {
     int                         cutoffCnt;
     int                         reduction;
     int                         priorNMPFailHigh;
+    bool                        firstGuessOnly;
 };
 
 
@@ -162,6 +163,9 @@ struct RootMove {
     bool        previousScoreExact = false;
     int         selDepth           = 0;
     int         tbRank             = 0;
+    Depth       confirmDepth       = 0;           // Deeper zero-window result for this move,
+    Value       confirmValue       = VALUE_NONE;  // the bar if confirmed,
+    bool        confirmed          = false;       // otherwise just below it
     Value       tbScore;
     RootPVMoves pv, previousPV;
 };
@@ -341,6 +345,9 @@ class Worker {
    private:
     bool iterative_deepening();
 
+    bool  confirm_root(Stack* ss, bool gain, Value previous, TimePoint until);
+    Value confirm_move(Stack* ss, RootMove& rm, Value bar, Depth depth);
+
     void
     do_move(Position& pos, const Move move, const bool givesCheck, const bool capture, Stack& ss);
     void do_null_move(Position& pos, Stack* const ss);
@@ -379,6 +386,9 @@ class Worker {
     RootMoves rootMoves;
     Depth     rootDepth;
     bool      seekMate = false;
+
+    // Plies from the root with deferral, during the searches of confirm_move()
+    int deferPly = 0;
 
     PVMoves lastIterationIdxPV;
 
