@@ -288,6 +288,7 @@ bool Search::Worker::iterative_deepening() {
     Value  alpha, beta, bestValue;
     double timeReduction = 1, totBestMoveChanges = 0;
     int    delta, iterIdx                        = 0;
+    Value  lastIterationScores[2] = {-VALUE_INFINITE, -VALUE_INFINITE};
 
     // Allocate stack with extra size to allow access from (ss - 7) to (ss + 2):
     // (ss - 7) is needed for update_continuation_histories(ss - 1) which accesses (ss - 6),
@@ -566,6 +567,25 @@ bool Search::Worker::iterative_deepening() {
             && VALUE_MATE - std::abs(rootMoves[0].score) <= 2 * limits.mate)
             threads.stop = true;
 
+        // When the best score jumps over the last one or two iterations, from a
+        // position not yet won, before trusting the gain try to prove with deeper
+        // zero-window searches of the best move that at least half of it holds.
+        Value previousScore = lastIterationScores[1] == -VALUE_INFINITE
+                              ? lastIterationScores[0]
+                              : std::min(lastIterationScores[0], lastIterationScores[1]);
+
+        if (!threads.stop && multiPV == 1 && rootDepth >= 10 && previousScore != -VALUE_INFINITE
+            && !rootMoves[0].is_inexact() && !is_decisive(rootMoves[0].score)
+            && !is_decisive(previousScore) && previousScore <= 400
+            && rootMoves[0].score - previousScore >= 150 && rootMoves[0].confirmDepth <= rootDepth)
+            confirm_gain(ss, previousScore);
+
+        if (!threads.stop)
+        {
+            lastIterationScores[1] = lastIterationScores[0];
+            lastIterationScores[0] = rootMoves[0].score;
+        }
+
         if (!mainThread)
             continue;
 
@@ -654,6 +674,65 @@ bool Search::Worker::iterative_deepening() {
     }
 
     return uciPvSent;
+}
+
+// Searches the best root move again, deeper and with a zero window at a bar
+// halfway between the previous and the new best score. Our side only needs
+// one move that holds at each node, so the search goes well beyond the
+// iteration depth. While the gain holds we go deeper. The result outranks
+// shallower searches of the move at the root: a refutation found here is not
+// hidden again by the next iteration, which searches the line as PV nodes.
+void Search::Worker::confirm_gain(Stack* ss, Value previous) {
+
+    RootMove&   rm             = rootMoves[0];
+    const Move  move           = rm.pv[0];
+    const Value bar            = previous + (rm.score - previous) / 2;
+    const Depth iterationDepth = rootDepth;
+
+    // Let the candidate line be followed as the PV of the last iteration
+    lastIterationIdxPV = rm.pv;
+
+    for (Depth d = iterationDepth + 2; d <= iterationDepth + 6 && d < MAX_PLY - 1; d += 2)
+    {
+        rootDepth                  = d;
+        ss->moveCount              = 1;
+        ss->statScore              = 0;
+        ss->reduction              = 0;
+        (ss + 1)->excludedMove     = Move::none();
+        (ss + 1)->priorNMPFailHigh = 0;
+        (ss + 2)->cutoffCnt        = 0;
+
+        do_move(rootPos, move, rootPos.gives_check(move), rootPos.capture_stage(move), *ss);
+        confirming  = true;
+        Value value = -search<NonPV>(rootPos, ss + 1, -bar, -bar + 1, d - 1, false);
+        confirming  = false;
+        undo_move(rootPos, move);
+
+        if (threads.stop)
+            break;
+
+        // A zero-window search only proves on which side of the bar the move
+        // lies, so keep the bar itself, never a (possibly mate) fail-soft value.
+        rm.confirmDepth = d;
+        rm.confirmed    = value >= bar;
+        rm.confirmValue = rm.confirmed ? bar : bar - 1;
+
+        // The gain does not hold. The failed search only gives an upper bound, so
+        // count the best move as unstable only if the bound shows that most of the
+        // gain is gone, not when the gain just misses the bar.
+        if (!rm.confirmed)
+        {
+            if (value < previous + (rm.score - previous) / 4)
+                ++bestMoveChanges;
+            break;
+        }
+
+        if (is_mainthread() && limits.use_time_management()
+            && elapsed() > main_manager()->tm.optimum() / 2)
+            break;
+    }
+
+    rootDepth = iterationDepth;
 }
 
 void Search::Worker::do_move(
@@ -1129,8 +1208,41 @@ moves_loop:  // When in check, search starts here
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
 
-    MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
-                  &sharedHistory, ss->ply);
+    // Deferral in confirmation searches. Near the root of a confirmation search,
+    // where the side to move tries to refute the gain, first try each move
+    // against only the first reply of the side holding the gain. Completing the
+    // other replies is deferred: the move whose first reply misses the bar the
+    // most is the likeliest refutation and is searched fully first. A clear miss
+    // is completed at once, without trying the remaining moves first.
+    Move firstMove = Move::none();
+    if (confirming && !PvNode && !excludedMove && (ss->ply & 1) && ss->ply <= 3 && depth >= 6)
+    {
+        Value worstMiss = alpha;
+        for (const auto& m : MoveList<ALL>(pos))
+        {
+            ss->statScore = 0;
+            do_move(pos, m, pos.gives_check(m), pos.capture_stage(m), *ss);
+            (ss + 1)->firstGuessOnly = true;
+            value                    = -search<NonPV>(pos, ss + 1, -beta, -alpha, depth - 1, true);
+            (ss + 1)->firstGuessOnly = false;
+            undo_move(pos, m);
+
+            if (threads.stop.load(std::memory_order_relaxed))
+                return VALUE_ZERO;
+
+            if (value > worstMiss)
+            {
+                worstMiss = value;
+                firstMove = m;
+
+                if (value >= beta + 120)
+                    break;
+            }
+        }
+    }
+
+    MovePicker mp(pos, firstMove ? firstMove : ttData.move, depth, &mainHistory, &lowPlyHistory,
+                  &captureHistory, contHist, &sharedHistory, ss->ply);
 
     value = bestValue;
 
@@ -1462,6 +1574,14 @@ moves_loop:  // When in check, search starts here
         {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
 
+            // A deeper confirmation search of this move outranks this one, unless
+            // this one found a decisive score. Raising the value is only done for
+            // the first move, which has a full PV.
+            if (rm.confirmDepth > depth && !is_decisive(value))
+                value = !rm.confirmed  ? std::min(value, rm.confirmValue)
+                      : moveCount == 1 ? std::max(value, rm.confirmValue)
+                                       : value;
+
             rm.effort += nodes - nodeCount;
 
             u64 N      = nodes - nodeCount;
@@ -1568,6 +1688,11 @@ moves_loop:  // When in check, search starts here
         // remember it, to update its stats later.
         if (move != bestMove && moveCount <= SEARCHEDLIST_CAPACITY)
             (capture ? capturesSearched : quietsSearched).push_back(move);
+
+        // In the first pass of a deferral only the first move is tried. Without
+        // a cutoff the result is not a bound, so it is neither stored nor learned.
+        if (ss->firstGuessOnly && !excludedMove)
+            return bestValue;
     }
 
     // Step 23. Check for mate and stalemate, otherwise update best move and history stats
