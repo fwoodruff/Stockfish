@@ -111,8 +111,12 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
-Value to_corrected_static_eval(const Value v, const int cv) {
-    return std::clamp(v + cv / 131072, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
+// Pushes the corrected evaluation away from zero in pawn structures whose subtrees
+// tend to be bigger than usual for their depth (an advantage counts for more where
+// there is more play), and pulls it towards zero where they tend to be smaller.
+Value to_corrected_static_eval(const Value v, const int cv, const int complexity) {
+    return std::clamp((v + cv / 131072) * (8192 + complexity) / 8192, VALUE_TB_LOSS_IN_MAX_PLY + 1,
+                      VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
 
 void update_correction_history(const Position& pos,
@@ -818,6 +822,8 @@ Value Search::Worker::search(
     (ss + 1)->priorNMPFailHigh = 0;
 
     const auto correctionValue = correction_value(*this, pos, ss);
+    const int  complexity      = sharedHistory.pawn_correction_entry(pos).complexity;
+    const u64  nodesAtEntry    = nodes;
 
     // Step 4. Transposition table lookup
     excludedMove                   = ss->excludedMove;
@@ -845,7 +851,8 @@ Value Search::Worker::search(
         if (!is_valid(unadjustedStaticEval))
             unadjustedStaticEval = evaluate(pos);
 
-        ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval = eval =
+          to_corrected_static_eval(unadjustedStaticEval, correctionValue, complexity);
 
         // ttValue can be used as a better position evaluation
         if (is_valid(ttData.value)
@@ -855,7 +862,8 @@ Value Search::Worker::search(
     else
     {
         unadjustedStaticEval = evaluate(pos);
-        ss->staticEval = eval = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval       = eval =
+          to_corrected_static_eval(unadjustedStaticEval, correctionValue, complexity);
 
         // Static evaluation is saved as it was before adjustment by correction history
         ttWriter.write(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_UNSEARCHED, Move::none(),
@@ -1663,6 +1671,17 @@ moves_loop:  // When in check, search starts here
                        moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
                        unadjustedStaticEval, tt.generation());
 
+    // Learn whether subtrees of this pawn structure come out bigger or smaller than usual
+    // for their depth. In sixteenths, log2 of the node count runs at about 17 + 6 * depth,
+    // flattening beyond depth 9.
+    if (depth >= 3 && !excludedMove)
+    {
+        const int size     = 16 * int(msb(nodes - nodesAtEntry + 1));
+        const int expected = depth <= 9 ? 17 + 6 * depth : 71 + 4 * (depth - 9);
+        sharedHistory.pawn_correction_entry(pos).complexity
+          << std::clamp((size - expected) * 2, -128, 128);
+    }
+
     // Adjust correction history if the best move is not a capture and
     // the error direction matches whether we are above/below bounds.
     if (!ss->inCheck && !(bestMove && pos.capture(bestMove))
@@ -1753,6 +1772,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     else
     {
         const auto correctionValue = correction_value(*this, pos, ss);
+        const int  complexity      = sharedHistory.pawn_correction_entry(pos).complexity;
 
         if (ss->ttHit)
         {
@@ -1763,7 +1783,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 unadjustedStaticEval = evaluate(pos);
 
             ss->staticEval = bestValue =
-              to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+              to_corrected_static_eval(unadjustedStaticEval, correctionValue, complexity);
 
             // ttValue can be used as a better position evaluation
             if (is_valid(ttData.value) && !is_decisive(ttData.value)
@@ -1774,7 +1794,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         {
             unadjustedStaticEval = evaluate(pos);
             ss->staticEval       = bestValue =
-              to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+              to_corrected_static_eval(unadjustedStaticEval, correctionValue, complexity);
         }
 
         // Stand pat. Return immediately if static value is at least beta
