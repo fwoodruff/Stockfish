@@ -818,6 +818,7 @@ Value Search::Worker::search(
     (ss + 1)->priorNMPFailHigh = 0;
 
     const auto correctionValue = correction_value(*this, pos, ss);
+    const u64  nodesAtEntry    = nodes;
 
     // Step 4. Transposition table lookup
     excludedMove                   = ss->excludedMove;
@@ -1594,8 +1595,14 @@ moves_loop:  // When in check, search starts here
     // we update the stats of searched moves.
     else if (bestMove)
     {
+        // Weight the stats updates by the depth the search effort is worth: a ply
+        // more or less for each doubling or halving of the subtree against its
+        // usual size here (in sixteenths, log2 of the nodes runs at 16 + 5.5 * depth)
+        const int   surprise    = 16 * int(msb(nodes - nodesAtEntry + 1)) - 16 - 11 * depth / 2;
+        const Depth effortDepth = std::max(1, depth + (surprise + 8 + 1024) / 16 - 64);
+
         update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched,
-                         depth + (!ss->inCheck && ss->staticEval <= bestValue), ttData.move);
+                         effortDepth + (!ss->inCheck && ss->staticEval <= bestValue), ttData.move);
         if (!PvNode)
             ttMoveHistory << (bestMove == ttData.move ? 948 : -786);
     }
