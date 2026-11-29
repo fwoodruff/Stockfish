@@ -1033,11 +1033,21 @@ Value Search::Worker::search(
         Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
+
+        // Reduce more in pawn structures where null move searches tend to fail high,
+        // and less where they tend not to (such as where zugzwang is common)
+        auto& nullMoveHistory = sharedHistory.pawn_correction_entry(pos).nullMove;
+        R += nullMoveHistory / 512;
+
         do_null_move(pos, ss);
 
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
+
+        // Learn how often null move searches fail high in this pawn structure,
+        // against the average (about 9 in 16)
+        nullMoveHistory << (nullValue >= beta && !is_win(nullValue) ? 56 : -72);
 
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
