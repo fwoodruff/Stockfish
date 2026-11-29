@@ -381,6 +381,9 @@ class Worker {
     Depth     rootDepth;
     bool      seekMate = false;
 
+    // Set for an iteration that follows a sudden gain of the best score
+    bool gainFocus = false;
+
     PVMoves lastIterationIdxPV;
 
     usize                     threadIdx, numaThreadIdx, numaTotal;

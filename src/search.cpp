@@ -288,6 +288,7 @@ bool Search::Worker::iterative_deepening() {
     Value  alpha, beta, bestValue;
     double timeReduction = 1, totBestMoveChanges = 0;
     int    delta, iterIdx                        = 0;
+    Value  lastIterationScores[2] = {-VALUE_INFINITE, -VALUE_INFINITE};
 
     // Allocate stack with extra size to allow access from (ss - 7) to (ss + 2):
     // (ss - 7) is needed for update_continuation_histories(ss - 1) which accesses (ss - 6),
@@ -332,6 +333,8 @@ bool Search::Worker::iterative_deepening() {
     bool uciPvSent          = false;
 
     lowPlyHistory.fill(105);
+
+    gainFocus = false;
 
     for (Color c : {WHITE, BLACK})
         for (int i = 0; i < UINT_16_HISTORY_SIZE; i++)
@@ -565,6 +568,22 @@ bool Search::Worker::iterative_deepening() {
         if (limits.mate && !threads.stop && is_mate_or_mated(rootMoves[0].score)
             && VALUE_MATE - std::abs(rootMoves[0].score) <= 2 * limits.mate)
             threads.stop = true;
+
+        // After the best score jumps over the last one or two iterations, from a
+        // position not yet won, focus the next iteration on refuting the gain
+        if (!threads.stop)
+        {
+            const Value previousScore = lastIterationScores[1] == -VALUE_INFINITE
+                                        ? lastIterationScores[0]
+                                        : std::min(lastIterationScores[0], lastIterationScores[1]);
+
+            gainFocus = previousScore != -VALUE_INFINITE && !rootMoves[0].is_inexact()
+                     && !is_decisive(rootMoves[0].score) && !is_decisive(previousScore)
+                     && previousScore <= 400 && rootMoves[0].score - previousScore >= 150;
+
+            lastIterationScores[1] = lastIterationScores[0];
+            lastIterationScores[0] = rootMoves[0].score;
+        }
 
         if (!mainThread)
             continue;
@@ -1344,6 +1363,12 @@ moves_loop:  // When in check, search starts here
 
         r -= moveCount * 70;
         r -= std::abs(correctionValue) / 25622;
+
+        // After a sudden gain at the root, reduce the alternatives of the side that
+        // made it more and those of its opponent less: the search looks for a
+        // refutation of the gain rather than for other ideas of its own
+        if (gainFocus)
+            r += ss->ply & 1 ? -256 : 512;
 
         // Increase reduction for cut nodes
         if (cutNode)
