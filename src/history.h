@@ -159,6 +159,9 @@ struct CorrectionBundle {
     StatsEntry<T, D, true> minor;
     StatsEntry<T, D, true> nonPawnWhite;
     StatsEntry<T, D, true> nonPawnBlack;
+    StatsEntry<T, D, true> nullMovePawn;     // Null move search success, by pawn structure,
+    StatsEntry<T, D, true> nullMoveMinor;    // by minor pieces,
+    StatsEntry<T, D, true> nullMoveNonPawn;  // and by the opponent's non-pawn pieces
 
     void fill(T val) {
         pawn[0]      = val;
@@ -166,6 +169,10 @@ struct CorrectionBundle {
         minor        = val;
         nonPawnWhite = val;
         nonPawnBlack = val;
+
+        nullMovePawn    = 0;
+        nullMoveMinor   = 0;
+        nullMoveNonPawn = 0;
     }
 };
 

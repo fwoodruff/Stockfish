@@ -381,6 +381,10 @@ class Worker {
     Depth     rootDepth;
     bool      seekMate = false;
 
+    // Expected null move search success (in 1/1024) by null search depth and eval
+    // margin, against which the null move histories learn
+    int nullMoveExpected[16][8];
+
     PVMoves lastIterationIdxPV;
 
     usize                     threadIdx, numaThreadIdx, numaTotal;

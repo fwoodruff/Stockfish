@@ -701,6 +701,10 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
+
+    for (auto& row : nullMoveExpected)
+        for (int& e : row)
+            e = 576;
     captureHistory.fill(-731);
 
     // Each thread clears its part of the dynamically-sized shared histories.
@@ -1033,11 +1037,35 @@ Value Search::Worker::search(
         Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
+
+        // Reduce more where null move searches tend to fail high more than expected,
+        // and less where they tend not to (such as where zugzwang is common), as
+        // learned by pawn structure, minor pieces and the opponent's non-pawn pieces
+        auto& nullPawn    = sharedHistory.pawn_correction_entry(pos).nullMovePawn;
+        auto& nullMinor   = sharedHistory.minor_piece_correction_entry(pos).nullMoveMinor;
+        auto& nullNonPawn = (us == WHITE ? sharedHistory.nonpawn_correction_entry<BLACK>(pos)
+                                         : sharedHistory.nonpawn_correction_entry<WHITE>(pos))
+                              .nullMoveNonPawn;
+        R += (2 * nullPawn + nullMinor + 3 * nullNonPawn) / 1600;
+
+        int& expected = nullMoveExpected[std::clamp(depth - R, 0, 15)]
+                                        [std::clamp(int(ss->staticEval - beta) / 128, 0, 7)];
+
         do_null_move(pos, ss);
 
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
+
+        // Learn how often null move searches fail high against what is expected for
+        // their depth and eval margin, so that neither these nor the reduction
+        // driven by what is learned shape it
+        const int outcome   = 1024 * (nullValue >= beta && !is_win(nullValue));
+        const int nullBonus = (outcome - expected) / 8;
+        expected += (outcome - expected) / 64;
+        nullPawn << nullBonus;
+        nullMinor << nullBonus;
+        nullNonPawn << nullBonus;
 
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
