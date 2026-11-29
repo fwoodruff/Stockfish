@@ -701,6 +701,10 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
+
+    for (auto& row : nullMoveExpected)
+        for (int& e : row)
+            e = 576;
     captureHistory.fill(-731);
 
     // Each thread clears its part of the dynamically-sized shared histories.
@@ -1033,11 +1037,41 @@ Value Search::Worker::search(
         Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
+
+        // Predict how likely the null move search is to fail high: the success rate
+        // expected for its depth and eval margin (in 1/1024), adjusted by what is
+        // learned for the pawn structure, the minor pieces and the opponent's
+        // non-pawn pieces
+        auto& nullPawn    = sharedHistory.pawn_correction_entry(pos).nullMovePawn;
+        auto& nullMinor   = sharedHistory.minor_piece_correction_entry(pos).nullMoveMinor;
+        auto& nullNonPawn = (us == WHITE ? sharedHistory.nonpawn_correction_entry<BLACK>(pos)
+                                         : sharedHistory.nonpawn_correction_entry<WHITE>(pos))
+                              .nullMoveNonPawn;
+        const int adjustment = (2 * nullPawn + nullMinor + 3 * nullNonPawn) / 12;
+
+        // Reduce more where it is more likely than usual to fail high, and less
+        // where it is less likely (such as where zugzwang is common)
+        R += adjustment / 40;
+
+        int& expected = nullMoveExpected[std::clamp(depth - R, 0, 15)]
+                                        [std::clamp(int(ss->staticEval - beta) / 128, 0, 7)];
+
         do_null_move(pos, ss);
 
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
+
+        // As for the correction histories, the tables learn from the error of the
+        // adjusted prediction, so that they share what they learn rather than each
+        // learning all of it. The expected rate is compared at the null search's
+        // own depth, so the reduction driven by the tables does not shape it.
+        const int outcome = 1024 * (nullValue >= beta && !is_win(nullValue));
+        const int error   = outcome - std::clamp(expected + adjustment, 0, 1024);
+        expected += (outcome - expected) / 64;
+        nullPawn << error * 2 / 16;
+        nullMinor << error / 16;
+        nullNonPawn << error * 3 / 16;
 
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
