@@ -1132,6 +1132,15 @@ moves_loop:  // When in check, search starts here
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
 
+    // At expected cut nodes, search a ply less when a slightly shallower TT entry already
+    // fails high by a clear margin, growing with how much shallower it is: the search
+    // mostly confirms it. Positions whose shallower result was far above beta rarely
+    // land on the other side when searched deeper.
+    if (cutNode && depth >= 4 && (ttData.bound & BOUND_LOWER) && is_valid(ttData.value)
+        && !is_decisive(ttData.value) && ttData.depth < depth && ttData.depth >= depth - 3
+        && ttData.value >= beta + 48 * (depth - ttData.depth))
+        depth--;
+
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                   &sharedHistory, ss->ply);
 
