@@ -159,6 +159,9 @@ struct CorrectionBundle {
     StatsEntry<T, D, true> minor;
     StatsEntry<T, D, true> nonPawnWhite;
     StatsEntry<T, D, true> nonPawnBlack;
+    StatsEntry<T, D, true> depthFlipPawn;     // Whether deeper search changes the result,
+    StatsEntry<T, D, true> depthFlipMinor;    // by pawn structure, by minor pieces,
+    StatsEntry<T, D, true> depthFlipNonPawn;  // and by the opponent's non-pawn pieces
 
     void fill(T val) {
         pawn[0]      = val;
@@ -166,6 +169,10 @@ struct CorrectionBundle {
         minor        = val;
         nonPawnWhite = val;
         nonPawnBlack = val;
+
+        depthFlipPawn    = 0;
+        depthFlipMinor   = 0;
+        depthFlipNonPawn = 0;
     }
 };
 

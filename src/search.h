@@ -381,6 +381,11 @@ class Worker {
     Depth     rootDepth;
     bool      seekMate = false;
 
+    // Expected rate (in 1/1024) at which a search lands on the other side of beta than
+    // a shallower TT entry implies, by depth gap, depth, distance of the TT value from
+    // beta and implied side
+    int depthFlipExpected[4][8][8][2];
+
     PVMoves lastIterationIdxPV;
 
     usize                     threadIdx, numaThreadIdx, numaTotal;
