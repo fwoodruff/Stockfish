@@ -701,6 +701,12 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
+
+    for (auto& a : depthFlipExpected)
+        for (auto& b : a)
+            for (auto& c : b)
+                for (int& e : c)
+                    e = 100;
     captureHistory.fill(-731);
 
     // Each thread clears its part of the dynamically-sized shared histories.
@@ -1136,6 +1142,27 @@ moves_loop:  // When in check, search starts here
       (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
 
 
+    // Depth stability. Where a shallower TT entry implies a side of beta, predict how
+    // likely this search is to land on the other side: the rate expected for the
+    // depth gap, depth and distance from beta, adjusted by what is learned for the
+    // pawn structure, the minor pieces and the opponent's non-pawn pieces. The
+    // adjustment is used in the parent's LMR, so that moves into positions where
+    // deeper search rarely changes the result are reduced more.
+    auto& flipPawn    = sharedHistory.pawn_correction_entry(pos).depthFlipPawn;
+    auto& flipMinor   = sharedHistory.minor_piece_correction_entry(pos).depthFlipMinor;
+    auto& flipNonPawn = (us == WHITE ? sharedHistory.nonpawn_correction_entry<BLACK>(pos)
+                                     : sharedHistory.nonpawn_correction_entry<WHITE>(pos))
+                          .depthFlipNonPawn;
+
+    const int flipAdjustment = (flipPawn + flipMinor + flipNonPawn) / 6;
+    const int impliedSide    = !PvNode && !excludedMove && ss->ttHit && is_valid(ttData.value)
+                             && !is_decisive(ttData.value) && ttData.depth >= 1
+                             && ttData.depth < depth
+                               ? (ttData.bound & BOUND_LOWER) && ttData.value >= beta ? 1
+                               : (ttData.bound & BOUND_UPPER) && ttData.value < beta  ? 0
+                                                                                      : -1
+                               : -1;
+
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                   &sharedHistory, ss->ply);
 
@@ -1350,6 +1377,17 @@ moves_loop:  // When in check, search starts here
 
             r -= moveCount * 70;
             r -= std::abs(correctionValue) / 25622;
+
+            // Reduce more where deeper search of the new position rarely changes its
+            // result, and less where it often does, as learned for its pawn structure,
+            // minor pieces and the non-pawn pieces of the side that just moved (centred:
+            // the tables run at about -138 on average)
+            r -= sharedHistory.pawn_correction_entry(pos).depthFlipPawn
+               + sharedHistory.minor_piece_correction_entry(pos).depthFlipMinor
+               + (us == WHITE ? sharedHistory.nonpawn_correction_entry<WHITE>(pos)
+                              : sharedHistory.nonpawn_correction_entry<BLACK>(pos))
+                   .depthFlipNonPawn
+               + 138;
 
             // Increase reduction for cut nodes
             if (cutNode)
@@ -1652,6 +1690,21 @@ moves_loop:  // When in check, search starts here
     // opponent move is probably good and the new position is added to the search tree.
     if (bestValue <= alpha)
         ss->ttPv = ss->ttPv || (ss - 1)->ttPv;
+
+    // Learn from the error of the adjusted prediction, against the rate expected at the
+    // depth actually searched, so that reductions do not shape what is learned
+    if (impliedSide >= 0 && ttData.depth < depth && !is_decisive(bestValue))
+    {
+        int& expected =
+          depthFlipExpected[std::min(depth - ttData.depth, 4) - 1][std::min(depth / 2, 7)]
+                           [std::min(int(std::abs(ttData.value - beta)) / 32, 7)][impliedSide];
+        const int flip  = 1024 * (int(bestValue >= beta) != impliedSide);
+        const int error = flip - std::clamp(expected + flipAdjustment, 0, 1024);
+        expected += (flip - expected) / 64;
+        flipPawn << error / 8;
+        flipMinor << error / 8;
+        flipNonPawn << error / 8;
+    }
 
     // Step 24. Write gathered information in transposition table. Note that the
     // static evaluation is saved as it was before correction history.
