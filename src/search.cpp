@@ -156,6 +156,63 @@ void update_all_stats(const Position& pos,
                       Depth           depth,
                       Move            ttMove);
 
+// A quiet move is tactical if it lands on a square no lesser enemy piece attacks, and
+// either moves a piece attacked by a lesser piece or newly attacks a more valuable one
+bool tactical_quiet(const Position& pos, Move m) {
+
+    if (m.type_of() != NORMAL)
+        return false;
+
+    const Color     us   = pos.side_to_move();
+    const Square    from = m.from_sq(), to = m.to_sq();
+    const Piece     pc = pos.piece_on(from);
+    const PieceType pt = type_of(pc);
+
+    if (pt != PAWN && pt != KING)
+    {
+        Bitboard byLesser = pos.threats_by(PAWN);
+        if (pt >= ROOK)
+            byLesser |= pos.threats_by(KNIGHT) | pos.threats_by(BISHOP);
+        if (pt == QUEEN)
+            byLesser |= pos.threats_by(ROOK);
+
+        // Landing where a lesser piece attacks is not tactical
+        if (byLesser & to)
+            return false;
+
+        // Escape: the piece is attacked by a lesser one
+        if (byLesser & from)
+            return true;
+    }
+
+    const Bitboard targets = pt == PAWN   ? pos.pieces(~us) & ~pos.pieces(PAWN, KING)
+                           : pt <= BISHOP ? pos.pieces(~us, ROOK, QUEEN)
+                           : pt == ROOK   ? pos.pieces(~us, QUEEN)
+                                          : Bitboard(0);
+
+    if (!targets)
+        return false;
+
+    const auto attacks = [&](Square s, Bitboard occupied) {
+        return pt == PAWN ? Attacks::attacks_bb(PAWN, s, us) : Attacks::attacks_bb(pt, s, occupied);
+    };
+    const Bitboard attacked = targets & attacks(to, (pos.pieces() ^ from) | to);
+
+    return attacked && (attacked & ~attacks(from, pos.pieces()));
+}
+
+// True if one of our pieces is attacked by a lesser enemy piece
+bool under_threat(const Position& pos) {
+
+    const Color    us = pos.side_to_move();
+    const Bitboard minorThreats =
+      pos.threats_by(PAWN) | pos.threats_by(KNIGHT) | pos.threats_by(BISHOP);
+
+    return (pos.pieces(us, KNIGHT, BISHOP) & pos.threats_by(PAWN))
+         | (pos.pieces(us, ROOK) & minorThreats)
+         | (pos.pieces(us, QUEEN) & (minorThreats | pos.threats_by(ROOK)));
+}
+
 // Detect shuffling moves in order to limit search explosions. This code was
 // added in #6447 as non-regression, and so its parameters should not be tuned.
 bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
@@ -1241,10 +1298,17 @@ moves_loop:  // When in check, search starts here
 
                 // Futility pruning: parent node
                 // (*Scaler): Generally, more frequent futility pruning scales well
-                if (!ss->inCheck && lmrDepth < 12 && futilityValue <= alpha)
+                // Near the leaves, spare tactical quiet moves near the margin, prune other
+                // quiet moves slightly above it, and further above when one of our pieces
+                // is attacked by a lesser one. Deeper search would not recover these.
+                const bool shallow = lmrDepth <= 2;
+                if (!ss->inCheck && lmrDepth < 12 && futilityValue <= alpha + 150 * shallow
+                    && (!shallow || futilityValue + 150 <= alpha
+                        || ((futilityValue <= alpha + 20 || under_threat(pos))
+                            && !tactical_quiet(pos, move))))
                 {
                     if (bestValue <= futilityValue && !is_win(futilityValue))
-                        bestValue = futilityValue;
+                        bestValue = std::min(futilityValue, alpha);
                     continue;
                 }
 
