@@ -701,6 +701,12 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
+
+    for (auto& a : researchExpected)
+        for (auto& b : a)
+            for (auto& c : b)
+                for (int& e : c)
+                    e = 100;
     captureHistory.fill(-731);
 
     // Each thread clears its part of the dynamically-sized shared histories.
@@ -1395,6 +1401,21 @@ moves_loop:  // When in check, search starts here
                 r += (givesCheck ? -r : r) / 4;
         }
 
+        // Predict how likely a reduced search of this move is to fail high: the rate
+        // expected for the reduction, depth, move count and node type, adjusted by what
+        // is learned for the new position's pawn structure, minor pieces and the mover's
+        // non-pawn pieces. Reduce less where it is more likely than expected, and more
+        // where it is less likely, by about a ply at a typical adjustment (centred on
+        // bench, where the adjustment averages -38).
+        auto& researchPawn    = sharedHistory.pawn_correction_entry(pos).researchPawn;
+        auto& researchMinor   = sharedHistory.minor_piece_correction_entry(pos).researchMinor;
+        auto& researchNonPawn = (us == WHITE ? sharedHistory.nonpawn_correction_entry<WHITE>(pos)
+                                             : sharedHistory.nonpawn_correction_entry<BLACK>(pos))
+                                  .researchNonPawn;
+        const int researchAdjustment = (researchPawn + researchMinor + researchNonPawn) / 6;
+
+        r -= (researchAdjustment + 38) * 15;
+
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
@@ -1408,6 +1429,22 @@ moves_loop:  // When in check, search starts here
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
+
+            // As for the correction histories, learn from the error of the adjusted
+            // prediction, against the rate expected for the reduction actually made, so
+            // that the reductions driven by what is learned do not shape it
+            if (d < newDepth && !threads.stop.load(std::memory_order_relaxed))
+            {
+                int& expected =
+                  researchExpected[std::min(newDepth - d, 4) - 1][std::min(depth / 2, 7)]
+                                  [std::clamp(int(msb(moveCount)) - 1, 0, 4)][cutNode];
+                const int outcome = 1024 * (value > alpha);
+                const int error   = outcome - std::clamp(expected + researchAdjustment, 0, 1024);
+                expected += (outcome - expected) / 64;
+                researchPawn << error / 8;
+                researchMinor << error / 8;
+                researchNonPawn << error / 8;
+            }
 
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
