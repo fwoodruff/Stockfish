@@ -818,6 +818,7 @@ Value Search::Worker::search(
     (ss + 1)->priorNMPFailHigh = 0;
 
     const auto correctionValue = correction_value(*this, pos, ss);
+    const u64  nodesAtEntry    = nodes;
 
     // Step 4. Transposition table lookup
     excludedMove                   = ss->excludedMove;
@@ -1013,9 +1014,14 @@ Value Search::Worker::search(
         Value futilityMult = std::min(45 + depth * 4, 87);
         futilityMult -= 20 * !ss->ttHit;
 
+        // Prune less in pawn structures whose subtrees tend to be bigger than usual for
+        // their depth (complex positions, where the evaluation overstates advantages),
+        // and more where they tend to be smaller
+        const int complexity = sharedHistory.pawn_correction_entry(pos).complexity;
+
         Value futilityMargin = futilityMult * depth
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
-                             + std::abs(correctionValue) / 187260;
+                             + std::abs(correctionValue) / 187260 + complexity / 4 + 32;
 
         if (eval - futilityMargin >= beta)
             return (702 * beta + 322 * eval) / 1024;
@@ -1662,6 +1668,17 @@ moves_loop:  // When in check, search starts here
                                             : BOUND_UPPER,
                        moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
                        unadjustedStaticEval, tt.generation());
+
+    // Learn whether subtrees of this pawn structure come out bigger or smaller than usual
+    // for their depth. In sixteenths, log2 of the node count runs at about 17 + 6 * depth,
+    // flattening beyond depth 9.
+    if (depth >= 3 && !excludedMove)
+    {
+        const int size     = 16 * int(msb(nodes - nodesAtEntry + 1));
+        const int expected = depth <= 9 ? 17 + 6 * depth : 71 + 4 * (depth - 9);
+        sharedHistory.pawn_correction_entry(pos).complexity
+          << std::clamp((size - expected) * 2, -128, 128);
+    }
 
     // Adjust correction history if the best move is not a capture and
     // the error direction matches whether we are above/below bounds.
