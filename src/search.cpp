@@ -111,9 +111,9 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
-// Pushes the corrected evaluation away from zero in pawn structures whose subtrees
-// tend to be bigger than usual for their depth (an advantage counts for more where
-// there is more play), and pulls it towards zero where they tend to be smaller.
+// Scales the corrected evaluation by (8192 + complexity) / 8192, where complexity is
+// how much bigger than usual for their depth subtrees of this pawn structure tend to be
+// (negative where they tend to be smaller).
 Value to_corrected_static_eval(const Value v, const int cv, const int complexity) {
     return std::clamp((v + cv / 131072) * (8192 + complexity) / 8192, VALUE_TB_LOSS_IN_MAX_PLY + 1,
                       VALUE_TB_WIN_IN_MAX_PLY - 1);
@@ -1772,7 +1772,6 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     else
     {
         const auto correctionValue = correction_value(*this, pos, ss);
-        const int  complexity      = sharedHistory.pawn_correction_entry(pos).complexity;
 
         if (ss->ttHit)
         {
@@ -1783,7 +1782,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 unadjustedStaticEval = evaluate(pos);
 
             ss->staticEval = bestValue =
-              to_corrected_static_eval(unadjustedStaticEval, correctionValue, complexity);
+              to_corrected_static_eval(unadjustedStaticEval, correctionValue, 0);
 
             // ttValue can be used as a better position evaluation
             if (is_valid(ttData.value) && !is_decisive(ttData.value)
@@ -1794,7 +1793,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         {
             unadjustedStaticEval = evaluate(pos);
             ss->staticEval       = bestValue =
-              to_corrected_static_eval(unadjustedStaticEval, correctionValue, complexity);
+              to_corrected_static_eval(unadjustedStaticEval, correctionValue, 0);
         }
 
         // Stand pat. Return immediately if static value is at least beta
