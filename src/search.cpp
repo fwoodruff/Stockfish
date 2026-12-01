@@ -1017,8 +1017,12 @@ Value Search::Worker::search(
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
                              + std::abs(correctionValue) / 187260;
 
+        // Return a value that weighs the correction history a fifth less (the
+        // pruning decision is unchanged)
         if (eval - futilityMargin >= beta)
-            return (702 * beta + 322 * eval) / 1024;
+            return (702 * beta
+                    + 322 * (eval - (eval == ss->staticEval ? correctionValue / 655360 : 0)))
+                 / 1024;
     }
 
     // Step 10. Null move search with verification search
