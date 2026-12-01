@@ -159,6 +159,9 @@ struct CorrectionBundle {
     StatsEntry<T, D, true> minor;
     StatsEntry<T, D, true> nonPawnWhite;
     StatsEntry<T, D, true> nonPawnBlack;
+    StatsEntry<T, D, true> researchPawn;     // Whether reduced searches of moves into a
+    StatsEntry<T, D, true> researchMinor;    // position fail high, by pawn structure, by
+    StatsEntry<T, D, true> researchNonPawn;  // minor pieces and by the mover's non-pawn pieces
 
     void fill(T val) {
         pawn[0]      = val;
@@ -166,6 +169,10 @@ struct CorrectionBundle {
         minor        = val;
         nonPawnWhite = val;
         nonPawnBlack = val;
+
+        researchPawn    = 0;
+        researchMinor   = 0;
+        researchNonPawn = 0;
     }
 };
 

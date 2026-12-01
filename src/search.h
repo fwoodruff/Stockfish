@@ -381,6 +381,10 @@ class Worker {
     Depth     rootDepth;
     bool      seekMate = false;
 
+    // Expected rate (in 1/1024) at which a reduced LMR search fails high, by reduction,
+    // depth, move count and whether the node is an expected cut node
+    int researchExpected[4][8][5][2];
+
     PVMoves lastIterationIdxPV;
 
     usize                     threadIdx, numaThreadIdx, numaTotal;
