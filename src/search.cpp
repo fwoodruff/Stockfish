@@ -701,6 +701,10 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
+
+    for (auto& row : ttMoveExpected)
+        for (int& e : row)
+            e = 966;
     captureHistory.fill(-731);
 
     // Each thread clears its part of the dynamically-sized shared histories.
@@ -818,6 +822,15 @@ Value Search::Worker::search(
     (ss + 1)->priorNMPFailHigh = 0;
 
     const auto correctionValue = correction_value(*this, pos, ss);
+
+    // How much more reliable than expected the TT move is here, as learned for the pawn
+    // structure, the minor pieces and the opponent's non-pawn pieces (in 1/1024)
+    auto& ttMovePawn    = sharedHistory.pawn_correction_entry(pos).ttMovePawn;
+    auto& ttMoveMinor   = sharedHistory.minor_piece_correction_entry(pos).ttMoveMinor;
+    auto& ttMoveNonPawn = (us == WHITE ? sharedHistory.nonpawn_correction_entry<BLACK>(pos)
+                                       : sharedHistory.nonpawn_correction_entry<WHITE>(pos))
+                            .ttMoveNonPawn;
+    const int ttMoveAdjustment = (ttMovePawn + ttMoveMinor + ttMoveNonPawn) / 6;
 
     // Step 4. Transposition table lookup
     excludedMove                   = ss->excludedMove;
@@ -1284,9 +1297,10 @@ moves_loop:  // When in check, search starts here
             {
                 int corrValAdj   = std::abs(correctionValue) / 201447;
                 int doubleMargin = -2 + 191 * PvNode - 161 * !ttCapture - corrValAdj
-                                 - 383 * ttMoveHistory / 32768 - (ss->ply > rootDepth) * 37;
+                                 - 383 * ttMoveHistory / 32768 - (ss->ply > rootDepth) * 37
+                                 - (ttMoveAdjustment - 36) / 2;
                 int tripleMargin = 70 + 267 * PvNode - 198 * !ttCapture + 79 * ss->ttPv - corrValAdj
-                                 - (ss->ply > rootDepth) * 42;
+                                 - (ss->ply > rootDepth) * 42 - (ttMoveAdjustment - 36) / 2;
 
                 extension =
                   1 + (value < singularBeta - doubleMargin) + (value < singularBeta - tripleMargin);
@@ -1606,6 +1620,19 @@ moves_loop:  // When in check, search starts here
                          depth + (!ss->inCheck && ss->staticEval <= bestValue), ttData.move);
         if (!PvNode)
             ttMoveHistory << (bestMove == ttData.move ? 948 : -786);
+
+        // Learn from the error of the adjusted prediction of whether the TT move is the
+        // best move, as for the correction histories
+        if (!PvNode && !excludedMove && ttData.move)
+        {
+            int&      expected = ttMoveExpected[std::min(depth / 2, 7)][cutNode];
+            const int outcome  = 1024 * (bestMove == ttData.move);
+            const int error    = outcome - std::clamp(expected + ttMoveAdjustment, 0, 1024);
+            expected += (outcome - expected) / 64;
+            ttMovePawn << error / 8;
+            ttMoveMinor << error / 8;
+            ttMoveNonPawn << error / 8;
+        }
     }
 
     // Bonus for the prior quiet move that caused the fail low

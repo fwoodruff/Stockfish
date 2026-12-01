@@ -381,6 +381,10 @@ class Worker {
     Depth     rootDepth;
     bool      seekMate = false;
 
+    // Expected rate (in 1/1024) at which the TT move turns out to be the best move,
+    // by depth and whether the node is an expected cut node
+    int ttMoveExpected[8][2];
+
     PVMoves lastIterationIdxPV;
 
     usize                     threadIdx, numaThreadIdx, numaTotal;
