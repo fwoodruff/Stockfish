@@ -1312,7 +1312,7 @@ moves_loop:  // When in check, search starts here
                     update_correction_history(pos, ss, *this, 1098 * bonus / 1024);
                 }
 
-                return value;
+                return beta;
             }
 
             // Negative extensions
