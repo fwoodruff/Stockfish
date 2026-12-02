@@ -700,6 +700,11 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    sizeSurprise = 0;
+    for (auto& row : sizeExpected)
+        for (int& e : row)
+            e = 0;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -818,6 +823,7 @@ Value Search::Worker::search(
     (ss + 1)->priorNMPFailHigh = 0;
 
     const auto correctionValue = correction_value(*this, pos, ss);
+    const u64  nodesAtStart    = nodes;
 
     // Step 4. Transposition table lookup
     excludedMove                   = ss->excludedMove;
@@ -1237,7 +1243,8 @@ moves_loop:  // When in check, search starts here
                 lmrDepth += history / lmr_divisor(depth);
 
                 Value futilityValue =
-                  ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152;
+                  ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152
+                  + std::clamp(2 * (sizeSurprise + 4), -32, 32);
 
                 // Futility pruning: parent node
                 // (*Scaler): Generally, more frequent futility pruning scales well
@@ -1672,6 +1679,16 @@ moves_loop:  // When in check, search starts here
           std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 19) / 128,
                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
         update_correction_history(pos, ss, *this, 1057 * bonus / 1024);
+    }
+
+    // Track whether subtrees currently run bigger or smaller than expected for their depth
+    if (!excludedMove && depth >= 2)
+    {
+        int&      expected = sizeExpected[std::min(depth / 2, 7)][cutNode];
+        const int size     = 8 * int(msb(nodes - nodesAtStart + 1));
+        const int surprise = std::clamp(size - expected, -64, 64);
+        expected += (size - expected) / 64;
+        sizeSurprise += (surprise - sizeSurprise) * std::min(int(depth), 8) / 128;
     }
 
     // The search is now complete

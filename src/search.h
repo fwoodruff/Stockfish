@@ -375,6 +375,7 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
+    int                sizeSurprise, sizeExpected[8][2];  // recent subtree sizes vs expectation, 1/8 doublings
 
     Position  rootPos;
     RootMoves rootMoves;
