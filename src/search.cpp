@@ -2026,7 +2026,7 @@ void update_all_stats(const Position& pos,
         capturedPiece = type_of(pos.piece_on(bestMove.to_sq()));
         captureHistory[movedPiece][bestMove.to_sq()][bool(threats & bestMove.to_sq())]
                       [capturedPiece]
-          << bonus * 1423 / 1024;
+          << bonus * (1423 + 712 * ss->inCheck) / 1024;
     }
 
     // Extra penalty for a quiet early move that was not a TT move in
