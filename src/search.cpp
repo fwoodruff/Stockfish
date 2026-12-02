@@ -1045,7 +1045,7 @@ Value Search::Worker::search(
             if (nmpMinPly || depth < 16)
             {
                 ++ss->priorNMPFailHigh;
-                return nullValue;
+                return beta;
             }
 
             // Recursive verification is not allowed
@@ -1062,7 +1062,7 @@ Value Search::Worker::search(
             if (v >= beta)
             {
                 ++ss->priorNMPFailHigh;
-                return nullValue;
+                return beta;
             }
         }
         // If the null move search only just failed low, a real move is likely
