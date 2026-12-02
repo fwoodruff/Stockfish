@@ -2010,7 +2010,7 @@ void update_all_stats(const Position& pos,
 
     if (!pos.capture_stage(bestMove))
     {
-        update_quiet_histories(pos, ss, workerThread, bestMove, bonus * 903 / 1024);
+        update_quiet_histories(pos, ss, workerThread, bestMove, bonus * (903 + 226 * ss->inCheck) / 1024);
 
         // Decrease stats for all non-best quiet moves
         int actualMalus = malus * 1168 / 1024;
