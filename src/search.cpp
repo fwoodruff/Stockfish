@@ -771,6 +771,7 @@ Value Search::Worker::search(
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers();
     priorCapture  = pos.captured_piece();
+    ss->forcing   = priorCapture || ss->inCheck;
     Color us      = pos.side_to_move();
     ss->moveCount = 0;
     bestValue     = -VALUE_INFINITE;
@@ -1237,7 +1238,8 @@ moves_loop:  // When in check, search starts here
                 lmrDepth += history / lmr_divisor(depth);
 
                 Value futilityValue =
-                  ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152;
+                  ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152
+                  + 17 - 15 * (ss->forcing + (ss - 1)->forcing + (ss - 2)->forcing + (ss - 3)->forcing);
 
                 // Futility pruning: parent node
                 // (*Scaler): Generally, more frequent futility pruning scales well
