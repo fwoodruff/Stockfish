@@ -375,6 +375,7 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
+    int                nmpCutRate;  // running rate of null move cutoffs, 1/1024
 
     Position  rootPos;
     RootMoves rootMoves;

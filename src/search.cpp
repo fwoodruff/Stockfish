@@ -700,6 +700,8 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    nmpCutRate = 530;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -1023,7 +1025,8 @@ Value Search::Worker::search(
 
     // Step 10. Null move search with verification search
     if (cutNode
-        && ss->staticEval + 50 * ss->priorNMPFailHigh >= beta - 14 * depth - 46 * improving + 368
+        && ss->staticEval + 50 * ss->priorNMPFailHigh + (nmpCutRate - 530) / 4
+               >= beta - 14 * depth - 46 * improving + 368
         && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028)
     {
         assert((ss - 1)->currentMove != Move::null());
@@ -1038,6 +1041,9 @@ Value Search::Worker::search(
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
+
+        // Track how often null move searches have recently produced a cutoff
+        nmpCutRate += (1024 * (nullValue >= beta && !is_win(nullValue)) - nmpCutRate) / 64;
 
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
