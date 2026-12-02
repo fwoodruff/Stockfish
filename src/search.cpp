@@ -700,6 +700,8 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    lmrFailHighRate = 220;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -1185,6 +1187,9 @@ moves_loop:  // When in check, search starts here
         if (ss->ttPv)
             r += 958;
 
+        // Prune less while reduced late moves have often turned out better than expected
+        const int lateMoveSurprise = std::clamp((lmrFailHighRate - 220) / 8, -16, 48);
+
         // Step 15. Pruning at shallow depths.
         // Depth conditions are important for mate finding.
         if (!rootNode && pos.non_pawn_material(us) && !is_loss(bestValue))
@@ -1207,7 +1212,8 @@ moves_loop:  // When in check, search starts here
                 if (!givesCheck && lmrDepth < 8)
                 {
                     Value futilityValue = ss->staticEval + 234 + 238 * lmrDepth
-                                        + PieceValue[capturedPiece] + 117 * captHist / 1024;
+                                        + PieceValue[capturedPiece] + 117 * captHist / 1024
+                                        + lateMoveSurprise;
 
                     if (futilityValue <= alpha)
                         continue;
@@ -1237,7 +1243,7 @@ moves_loop:  // When in check, search starts here
                 lmrDepth += history / lmr_divisor(depth);
 
                 Value futilityValue =
-                  ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152;
+                  ss->staticEval + 112 * lmrDepth + 86 * (ss->staticEval > alpha) + 152 + lateMoveSurprise;
 
                 // Futility pruning: parent node
                 // (*Scaler): Generally, more frequent futility pruning scales well
@@ -1408,6 +1414,8 @@ moves_loop:  // When in check, search starts here
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
+
+            lmrFailHighRate += (4096 * (value > alpha) - lmrFailHighRate) / 64;
 
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
