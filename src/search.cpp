@@ -700,6 +700,8 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    lmrFailHighRate = 215;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -1395,6 +1397,9 @@ moves_loop:  // When in check, search starts here
                 r += (givesCheck ? -r : r) / 4;
         }
 
+        // Reduce less while reduced searches have often failed high, more while they rarely have
+        r -= std::clamp((lmrFailHighRate - 215) * 4, -768, 768);
+
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
@@ -1408,6 +1413,8 @@ moves_loop:  // When in check, search starts here
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
+
+            lmrFailHighRate += (4096 * (value > alpha) - lmrFailHighRate) / 64;
 
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
