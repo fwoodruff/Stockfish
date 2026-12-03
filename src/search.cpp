@@ -700,6 +700,10 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    histMeanX = -78 * 256;
+    histMeanY = 745;
+    histCov   = 341 * 16;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -1381,7 +1385,9 @@ moves_loop:  // When in check, search starts here
                               / 1024;
 
             // Decrease/increase reduction for moves with a good/bad history
-            r -= ss->statScore * 429 / 4096;
+            // Trust history more while it has recently predicted reduced searches well
+            const int histWeight = 429 + std::clamp(int(histCov / 16 - 341) * 4 / 5, -107, 107);
+            r -= ss->statScore * histWeight / 4096;
 
             if (!capture && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
@@ -1408,6 +1414,14 @@ moves_loop:  // When in check, search starts here
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
+
+            if (!PvNode)
+            {
+                const int64_t x = std::clamp(ss->statScore, -40000, 40000) / 64, y = 64 * (value > alpha);
+                histMeanX += (x * 256 - histMeanX) / 256;
+                histMeanY += (y * 256 - histMeanY) / 256;
+                histCov += ((x - histMeanX / 256) * (y - histMeanY / 256) * 16 - histCov) / 256;
+            }
 
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well

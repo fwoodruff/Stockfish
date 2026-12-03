@@ -375,6 +375,7 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
+    int64_t            histMeanX, histMeanY, histCov;  // running statScore / fail-high statistics of reduced searches
 
     Position  rootPos;
     RootMoves rootMoves;
