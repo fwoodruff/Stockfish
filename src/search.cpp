@@ -700,6 +700,9 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    fhCutRate = 768;
+    fhAllRate = 268;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -1352,8 +1355,10 @@ moves_loop:  // When in check, search starts here
             r -= std::abs(correctionValue) / 25622;
 
             // Increase reduction for cut nodes
+            // (scaled by how well the cut node prediction has recently held)
             if (cutNode)
-                r += 4267 + 1031 * !ttData.move;
+                r += (4267 + 1031 * !ttData.move)
+                   * (1024 + std::clamp(fhCutRate - fhAllRate - 478, -256, 256)) / 1024;
 
             // Increase reduction if ttMove is a capture
             if (ttCapture)
@@ -1672,6 +1677,13 @@ moves_loop:  // When in check, search starts here
           std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 19) / 128,
                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
         update_correction_history(pos, ss, *this, 1057 * bonus / 1024);
+    }
+
+    // Track how reliably expected cut nodes fail high compared with expected all nodes
+    if (!PvNode && !excludedMove && moveCount)
+    {
+        int& rate = cutNode ? fhCutRate : fhAllRate;
+        rate += (1024 * (bestValue >= beta) - rate) / 256;
     }
 
     // The search is now complete

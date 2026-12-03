@@ -375,6 +375,7 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
+    int                fhCutRate, fhAllRate;  // running fail-high rates of non-PV cut / all nodes, 1/1024
 
     Position  rootPos;
     RootMoves rootMoves;
