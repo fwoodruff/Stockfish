@@ -375,6 +375,10 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
+    // LMR mood: running rates (1/65536) of reduced searches failing high, kept globally and per side, side x pawn
+    // structure bucket, pawn bucket and phase band, plus fail-high rates of cut / all nodes
+    int                lmrMood, lmrMoodSide[COLOR_NB], lmrMoodSidePawn[COLOR_NB][32], lmrMoodPawn[32], lmrMoodPhase[4];
+    int                fhCutRate, fhAllRate, lmrMoodMean;  // lmrMoodMean: running mean of the mood logit, x64
 
     Position  rootPos;
     RootMoves rootMoves;

@@ -700,6 +700,21 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    lmrMood = 2988;
+    for (Color c : {WHITE, BLACK})
+    {
+        lmrMoodSide[c] = 2988;
+        for (int& v : lmrMoodSidePawn[c])
+            v = 2988;
+    }
+    for (int& v : lmrMoodPawn)
+        v = 2988;
+    for (int& v : lmrMoodPhase)
+        v = 2988;
+    fhCutRate   = 49152;
+    fhAllRate   = 14438;
+    lmrMoodMean = -726 * 64;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -1395,6 +1410,24 @@ moves_loop:  // When in check, search starts here
                 r += (givesCheck ? -r : r) / 4;
         }
 
+        // Reduce less while reduced searches in similar contexts (side, pawn structure, phase) have recently failed
+        // high more than usual, more while they have failed high less
+        if (depth >= 2 && moveCount > 1)
+        {
+            const int pawnBucket = int((pos.pawn_key() >> 1) & 31);
+            const int npm        = pos.non_pawn_material();
+            const int phase      = (npm >= 3000) + (npm >= 6000) + (npm >= 9000);
+            const int relCut     = fhCutRate - fhAllRate;
+            const int64_t moodLogit =
+              (-6154 * int64_t(lmrMood) + 3339 * int64_t(lmrMoodSide[us]) + 3774 * int64_t(lmrMoodSidePawn[us][pawnBucket])
+               + 720 * int64_t(lmrMoodPawn[pawnBucket]) + 5459 * int64_t(lmrMoodPhase[phase]) - 1936 * int64_t(relCut)
+               + 2226 * (int64_t(cutNode) * 65536 - 23900) * (relCut - 34714) / 65536)
+              >> 16;
+            const int centred = int(moodLogit) - lmrMoodMean / 64;
+            lmrMoodMean += (int(moodLogit) * 64 - lmrMoodMean) / 256;
+            r -= std::clamp(centred * 1540 / 1024, -768, 768);
+        }
+
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
@@ -1408,6 +1441,19 @@ moves_loop:  // When in check, search starts here
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
             ss->reduction = 0;
+
+            if (!PvNode)
+            {
+                const int pawnBucket = int((pos.pawn_key() >> 1) & 31);
+                const int npm        = pos.non_pawn_material();
+                const int phase      = (npm >= 3000) + (npm >= 6000) + (npm >= 9000);
+                const int v          = 65536 * (value > alpha);
+                lmrMood += (v - lmrMood) / 64;
+                lmrMoodSide[us] += (v - lmrMoodSide[us]) / 64;
+                lmrMoodSidePawn[us][pawnBucket] += (v - lmrMoodSidePawn[us][pawnBucket]) / 64;
+                lmrMoodPawn[pawnBucket] += (v - lmrMoodPawn[pawnBucket]) / 64;
+                lmrMoodPhase[phase] += (v - lmrMoodPhase[phase]) / 64;
+            }
 
             // Do a full-depth search when reduced LMR search fails high
             // (*Scaler) Shallower searches here don't scale well
@@ -1672,6 +1718,12 @@ moves_loop:  // When in check, search starts here
           std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 19) / 128,
                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
         update_correction_history(pos, ss, *this, 1057 * bonus / 1024);
+    }
+
+    if (!PvNode && !excludedMove && moveCount)
+    {
+        int& rate = cutNode ? fhCutRate : fhAllRate;
+        rate += (65536 * (bestValue >= beta) - rate) / 256;
     }
 
     // The search is now complete
