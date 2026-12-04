@@ -1015,7 +1015,8 @@ Value Search::Worker::search(
 
         Value futilityMargin = futilityMult * depth
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
-                             + std::abs(correctionValue) / 187260;
+                             + std::abs(correctionValue) / 187260
+                             + std::clamp((ss - 1)->statScore / 125, -200, 200) - 14;
 
         if (eval - futilityMargin >= beta)
             return (702 * beta + 322 * eval) / 1024;
