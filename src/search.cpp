@@ -167,6 +167,51 @@ bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
         && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
 }
 
+// Whether, after the quiet move m, another of our pieces (not the king or the
+// moved piece) is attacked and either undefended or attacked by a lesser piece.
+// Only pieces already attacked, or on a line through the vacated square, can be.
+bool leaves_piece_en_prise(const Position& pos, Move m) {
+    const Color    us = pos.side_to_move(), them = ~us;
+    const Square   from = m.from_sq(), to = m.to_sq();
+    const Bitboard threats = pos.threats_by(ALL_PIECES);
+    const Bitboard ours    = pos.pieces(us) & ~pos.pieces(KING) & ~square_bb(from);
+
+    // A slider can only see through the vacated square if it already attacks it
+    Bitboard candidates = ours & threats;
+    if (threats & from)
+        candidates |= ours & Attacks::attacks_bb(QUEEN, from, pos.pieces());
+
+    if (!candidates)
+        return false;
+
+    const PieceType pt  = type_of(pos.piece_on(from));
+    const Bitboard  occ = (pos.pieces() ^ from) | to;
+    const Bitboard  moverAttacks =
+      pt == PAWN ? Attacks::attacks_bb(PAWN, to, us) : Attacks::attacks_bb(pt, to, occ);
+
+    while (candidates)
+    {
+        const Square   s         = pop_lsb(candidates);
+        const Bitboard all       = pos.attackers_to(s, occ);
+        const Bitboard attackers = all & pos.pieces(them);
+
+        if (!attackers)
+            continue;
+
+        if (!(all & ours) && !(moverAttacks & s))
+            return true;
+
+        for (PieceType a : {PAWN, KNIGHT, BISHOP, ROOK, QUEEN})
+            if (attackers & pos.pieces(them, a))
+            {
+                if (PieceValue[a] < PieceValue[pos.piece_on(s)])
+                    return true;
+                break;
+            }
+    }
+    return false;
+}
+
 }  // namespace
 
 Search::Worker::Worker(SharedState&                   sharedState,
@@ -1248,10 +1293,17 @@ moves_loop:  // When in check, search starts here
                     continue;
                 }
 
+                const bool nearFutile =
+                  !ss->inCheck && lmrDepth < 12 && futilityValue <= alpha + 100;
+
                 lmrDepth = std::max(lmrDepth, 0);
 
                 // Prune moves with negative SEE
                 if (!pos.see_ge(move, -25 * lmrDepth * lmrDepth))
+                    continue;
+
+                // Also prune moves just above the futility margin that leave another piece en prise
+                if (nearFutile && leaves_piece_en_prise(pos, move))
                     continue;
             }
         }
