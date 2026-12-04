@@ -167,6 +167,35 @@ bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
         && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
 }
 
+// Whether the side to move attacks an enemy piece (not the king) that is
+// undefended or attacked by a less valuable piece.
+bool can_win_material(const Position& pos) {
+    const Color us = pos.side_to_move(), them = ~us;
+    Bitboard    targets = pos.pieces(them) & ~pos.pieces(KING);
+
+    while (targets)
+    {
+        const Square   s         = pop_lsb(targets);
+        const Bitboard all       = pos.attackers_to(s);
+        const Bitboard attackers = all & pos.pieces(us);
+
+        if (!attackers)
+            continue;
+
+        if (!(all & pos.pieces(them)))
+            return true;
+
+        for (PieceType a : {PAWN, KNIGHT, BISHOP, ROOK, QUEEN})
+            if (attackers & pos.pieces(us, a))
+            {
+                if (PieceValue[a] < PieceValue[pos.piece_on(s)])
+                    return true;
+                break;
+            }
+    }
+    return false;
+}
+
 }  // namespace
 
 Search::Worker::Worker(SharedState&                   sharedState,
@@ -1017,7 +1046,10 @@ Value Search::Worker::search(
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
                              + std::abs(correctionValue) / 187260;
 
-        if (eval - futilityMargin >= beta)
+        // Prune further below the margin when we can win material right away,
+        // and need a slightly larger margin otherwise
+        if (eval - futilityMargin >= beta + 40
+            || (eval - futilityMargin + 100 >= beta && can_win_material(pos)))
             return (702 * beta + 322 * eval) / 1024;
     }
 
