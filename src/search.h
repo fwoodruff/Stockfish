@@ -375,6 +375,7 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
+    int                nmpParentHistMean;  // running mean of the parent history term, x1024
 
     Position  rootPos;
     RootMoves rootMoves;
