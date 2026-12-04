@@ -1207,7 +1207,8 @@ moves_loop:  // When in check, search starts here
                 if (!givesCheck && lmrDepth < 8)
                 {
                     Value futilityValue = ss->staticEval + 234 + 238 * lmrDepth
-                                        + PieceValue[capturedPiece] + 117 * captHist / 1024;
+                                        + PieceValue[capturedPiece] + 117 * captHist / 1024
+                                        + 60 * !toAttacked;
 
                     if (futilityValue <= alpha)
                         continue;
