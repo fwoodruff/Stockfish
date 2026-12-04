@@ -131,6 +131,7 @@ struct Stack {
     int                         cutoffCnt;
     int                         reduction;
     int                         priorNMPFailHigh;
+    int                         nmpCutRate;
 };
 
 
@@ -374,7 +375,7 @@ class Worker {
 
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
-    int                selDepth, nmpMinPly;
+    int                selDepth, nmpMinPly, nmpCutRateAll, nmpPlyTermMean;
 
     Position  rootPos;
     RootMoves rootMoves;

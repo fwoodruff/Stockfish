@@ -304,7 +304,12 @@ bool Search::Worker::iterative_deepening() {
     }
 
     for (int i = 0; i <= MAX_PLY + 2; ++i)
-        (ss + i)->ply = i;
+    {
+        (ss + i)->ply        = i;
+        (ss + i)->nmpCutRate = 530;
+    }
+    nmpCutRateAll  = 530;
+    nmpPlyTermMean = 0;
 
     ss->pv = &pv;
 
@@ -1021,9 +1026,16 @@ Value Search::Worker::search(
             return (702 * beta + 322 * eval) / 1024;
     }
 
+    // The null move condition uses this ply's recent null move cutoff rate relative to the
+    // whole search's, centred on its own running mean so that the average condition is unchanged
+    if (cutNode && !excludedMove)
+        nmpPlyTermMean += ((ss->nmpCutRate - nmpCutRateAll) / 4 * 1024 - nmpPlyTermMean) / 256;
+
     // Step 10. Null move search with verification search
     if (cutNode
-        && ss->staticEval + 50 * ss->priorNMPFailHigh >= beta - 14 * depth - 46 * improving + 368
+        && ss->staticEval + 50 * ss->priorNMPFailHigh + (ss->nmpCutRate - nmpCutRateAll) / 4
+               - nmpPlyTermMean / 1024
+             >= beta - 14 * depth - 46 * improving + 368
         && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028)
     {
         assert((ss - 1)->currentMove != Move::null());
@@ -1038,6 +1050,12 @@ Value Search::Worker::search(
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
+
+        // Track how often null move searches have produced a cutoff in this search,
+        // at this ply and overall
+        const int nullCut = 1024 * (nullValue >= beta && !is_win(nullValue));
+        ss->nmpCutRate += (nullCut - ss->nmpCutRate) / 64;
+        nmpCutRateAll += (nullCut - nmpCutRateAll) / 64;
 
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
