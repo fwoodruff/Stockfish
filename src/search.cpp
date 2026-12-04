@@ -1007,8 +1007,7 @@ Value Search::Worker::search(
 
     // Step 9. Futility pruning: child node
     // The depth condition is important for mate finding. It should NOT be tuned.
-    if (!ss->ttPv && depth < (seekMate ? 6 : 19) && eval >= beta && (!ttData.move || ttCapture)
-        && !is_loss(beta) && !is_win(eval))
+    if (!ss->ttPv && depth < (seekMate ? 6 : 19) && eval >= beta && !is_loss(beta) && !is_win(eval))
     {
         Value futilityMult = std::min(45 + depth * 4, 87);
         futilityMult -= 20 * !ss->ttHit;
@@ -1018,7 +1017,20 @@ Value Search::Worker::search(
                              + std::abs(correctionValue) / 187260;
 
         if (eval - futilityMargin >= beta)
-            return (702 * beta + 322 * eval) / 1024;
+        {
+            // With a quiet TT move, prune only if the opponent's captures after a pass
+            // do not bring the score below beta
+            bool holds = !ttData.move || ttCapture;
+            if (!holds && pos.non_pawn_material(us) && (ss - 1)->currentMove != Move::null())
+            {
+                do_null_move(pos, ss);
+                holds = -qsearch<NonPV>(pos, ss + 1, -beta, -beta + 1) >= beta;
+                undo_null_move(pos);
+            }
+
+            if (holds)
+                return (702 * beta + 322 * eval) / 1024;
+        }
     }
 
     // Step 10. Null move search with verification search
