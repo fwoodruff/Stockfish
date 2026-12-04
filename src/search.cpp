@@ -740,6 +740,8 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
+    nmpParentHistMean = 0;
+
     mainHistory.fill(-5);
     captureHistory.fill(-731);
 
@@ -1062,8 +1064,16 @@ Value Search::Worker::search(
     }
 
     // Step 10. Null move search with verification search
+    // A parent move with a better history than usual (relative to the running mean)
+    // makes the null move less likely to hold
+    if (cutNode && !excludedMove)
+        nmpParentHistMean +=
+          (std::clamp((ss - 1)->statScore / 125, -200, 200) * 1024 - nmpParentHistMean) / 256;
+
     if (cutNode
-        && ss->staticEval + 50 * ss->priorNMPFailHigh >= beta - 14 * depth - 46 * improving + 368
+        && ss->staticEval + 50 * ss->priorNMPFailHigh
+               - std::clamp((ss - 1)->statScore / 125, -200, 200) + nmpParentHistMean / 1024
+             >= beta - 14 * depth - 46 * improving + 368
         && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028)
     {
         assert((ss - 1)->currentMove != Move::null());
