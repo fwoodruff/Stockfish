@@ -36,6 +36,7 @@
 #include "bitboard.h"
 #include "evaluate.h"
 #include "history.h"
+#include "lmr_net.h"
 #include "misc.h"
 #include "movegen.h"
 #include "movepick.h"
@@ -166,6 +167,8 @@ bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
     return move.from_sq() == (ss - 2)->currentMove.to_sq()
         && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
 }
+
+const LmrNet lmrNet;
 
 }  // namespace
 
@@ -1404,6 +1407,29 @@ moves_loop:  // When in check, search starts here
             // are not allowed deep, relative to rootDepth, in the search tree.
             Depth d =
               std::max(1, newDepth + std::min(-r / 1024, ss->ply < 2 * rootDepth ? 2 : 0)) + PvNode;
+
+            // At deep non-PV nodes that master reduces little, reduce one more ply when a
+            // small network over the same inputs predicts a much lower chance of failing
+            // high than a linear model does
+            if (!PvNode && !excludedMove && depth >= 10 && d > 1 && newDepth - d <= 4)
+            {
+                const int x[LmrNet::NumInputs] = {depth,
+                                                  moveCount,
+                                                  ss->statScore,
+                                                  cutNode,
+                                                  allNode,
+                                                  ss->ttPv,
+                                                  ttCapture,
+                                                  bool(ttData.move),
+                                                  capture,
+                                                  givesCheck,
+                                                  (ss + 1)->cutoffCnt,
+                                                  ss->cutoffCnt,
+                                                  std::clamp(int(alpha - eval), -2000, 2000),
+                                                  (ss - 1)->moveCount};
+                if (lmrNet.evaluate(x) < LmrNet::ReduceMoreThreshold)
+                    d--;
+            }
 
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
