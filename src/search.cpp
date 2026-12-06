@@ -167,6 +167,91 @@ bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
         && (ss - 2)->currentMove.from_sq() == (ss - 4)->currentMove.to_sq();
 }
 
+// Deep LMR correction: a small two-hidden-layer network over master's own LMR inputs,
+// minus a linear model over the same inputs, both fitted offline. Integer fixed point
+// for determinism; scales keep every sum within int32 for the clamped input ranges.
+constexpr int LmrNetInputs = 17, LmrNetH0 = 16, LmrNetH1 = 8;
+constexpr int LmrNetK0 = 24, LmrNetK1 = 12, LmrNetK2 = 10, LmrNetKL = 24, LmrNetF = 10;
+constexpr i32 LmrNetW0[LmrNetInputs * LmrNetH0] = {
+  570781,    758389,    302747,    -604404,   -1090847,  -416376,   -1132271,  1374768,   1736574,
+  -2111768,  937283,    897071,    962808,    2179673,   -1534960,  -1142854,  -2169133,  1367361,
+  1212249,   1079206,   1785275,   378226,    -1009114,  798503,    -2638469,  -782727,   -2408857,
+  3050646,   723504,    -467452,   -531538,   2410349,   -1189786,  203080,    -2094346,  819233,
+  431186,    245141,    1329300,   1130248,   -312473,   814203,    194211,    -439607,   -1004827,
+  875631,    -496466,   -92230,    -225,      -48,       418,       -461,      175,       -572,
+  -342,      -774,      792,       -157,      -214,      -142,      -306,      -213,      215,
+  -555,      -450858,   920353,    3181861,   -9343184,  18852895,  -17412395, 12013927,  9667198,
+  10799290,  11080014,  5291085,   -39781402, -9788837,  -29891004, -11404959, -5180521,  -2779308,
+  -2410942,  -4854199,  -1675570,  -7733058,  2784392,   4409530,   -21327345, 7053184,   6412407,
+  -5409102,  16424806,  -5881923,  16676948,  3445002,   -9811164,  -915679,   -11637326, 619949,
+  -16148713, 17590765,  -12825253, 5738790,   18622356,  -6094143,  9768119,   4716652,   20637724,
+  -12100723, 5908468,   198177,    -3517691,  298962,    -26199782, 8948962,   1589421,   23039764,
+  2211163,   23549524,  4352445,   5341669,   15927622,  26129762,  11005115,  -11092536, -5272494,
+  -45263341, -25969516, 0,         0,         0,         0,         0,         0,         0,
+  0,         0,         0,         0,         0,         0,         0,         0,         0,
+  -275419,   -2552068,  -2133790,  8252652,   1255121,   12560312,  -13806238, 9456766,   -19257230,
+  4186966,   -13116347, 9093817,   5839365,   -14204260, -12802190, -28263940, -6520815,  -11806334,
+  -1734139,  7239299,   21818343,  14213787,  -20609338, -2562805,  20090412,  -30321202, -5772385,
+  1341098,   -13315931, -37009022, 5709336,   -10755866, -2007392,  13714254,  -572547,   -51128633,
+  -4161004,  12934740,  -8156592,  719466,    18808420,  -1294361,  -4587575,  10770856,  11891511,
+  -11004627, -8313837,  -26327212, -1343877,  913177,    1040221,   -269372,   -369613,   -1671983,
+  -207291,   -648760,   -1598555,  -278384,   481842,    -1483612,  -1926286,  -3051903,  476548,
+  -150004,   -601424,   1746975,   2142424,   86103,     949821,    -813048,   190964,    1035779,
+  -840954,   -1197752,  1618691,   248319,    92114,     1227625,   -1184089,  1088820,   -33885,
+  31141,     -6296,     -22913,    56307,     18890,     1418,      6842,      11906,     -5829,
+  1695,      -304,      18368,     838,       15536,     4140,      0,         0,         0,
+  0,         0,         0,         0,         0,         0,         0,         0,         0,
+  0,         0,         0,         0,         84823,     78471,     358814,    -954814,   -181985,
+  -552159,   -152203,   758883,    228741,    -40069,    -609003,   434703,    -252302,   -460337,
+  563688,    517866};
+constexpr i32 LmrNetB0[LmrNetH0] = {33338802, -10807962, -2578284, 17739751, -13687017, 8996301,
+                                    4906293,  -37331954, 20375565, 23359307, 16920279,  -57043229,
+                                    -207742,  -17096619, 45215345, 7930375};
+constexpr i32 LmrNetW1[LmrNetH0 * LmrNetH1] = {
+  -291, 670,   -1694, -2544, 1460,  -1503, 183,   460,   -975,  2448,  1524,  2322,  977,
+  1530, -755,  -431,  264,   -1634, -1276, -1937, 1627,  -2457, 51,    870,   -3508, -8,
+  1090, -531,  -860,  1143,  2380,  680,   -1799, 565,   -1621, 1023,  -2124, 529,   1366,
+  1507, 37,    513,   -943,  1565,  -1851, 1104,  1340,  1253,  -1341, 718,   867,   -960,
+  -877, -848,  244,   -1561, 1421,  -335,  872,   1,     199,   2180,  1012,  -1035, -457,
+  509,  -532,  959,   -1576, -337,  -317,  3394,  -2548, 3010,  655,   533,   1646,  325,
+  1575, -1650, 2103,  1760,  1272,  -394,  793,   1291,  -618,  -338,  1619,  2837,  -310,
+  729,  945,   257,   2415,  -1332, 1527,  1562,  1104,  -1511, 789,   -390,  -2173, 2117,
+  41,   2564,  -1202, 2247,  -739,  -183,  -1935, -2471, -120,  2805,  -2010, 2277,  1145,
+  459,  -269,  -103,  1249,  -432,  -2457, 237,   -2442, -79,   -273,  -2203};
+constexpr i32 LmrNetB1[LmrNetH1]    = {-1811948, 226359,  -1760107, 1848436,
+                                       1381927,  3327815, 663985,   -970251};
+constexpr i32 LmrNetW2[LmrNetH1]    = {559, -248, 847, -959, 538, -604, -618, 623};
+constexpr i32 LmrNetB2              = -673781;
+constexpr i32 LmrLinW[LmrNetInputs] = {-533777,  -533777,  -2033180, 782,    -349652,  -17965202,
+                                       -8985119, -9139326, 0,        467136, -3225558, 7686345,
+                                       765745,   285468,   -35356,   0,      136999};
+constexpr i32 LmrLinB               = -24901663;
+
+// Network logit minus linear logit, in units of 2^-LmrNetF
+i32 lmr_net_correction(const i32 (&x)[LmrNetInputs]) {
+    i32 a0[LmrNetH0], a1[LmrNetH1];
+    for (int j = 0; j < LmrNetH0; ++j)
+        a0[j] = LmrNetB0[j];
+    for (int i = 0; i < LmrNetInputs; ++i)
+        for (int j = 0; j < LmrNetH0; ++j)
+            a0[j] += x[i] * LmrNetW0[i * LmrNetH0 + j];
+    for (int j = 0; j < LmrNetH0; ++j)
+        a0[j] = std::max(a0[j], 0) >> (LmrNetK0 - LmrNetF);
+    for (int j = 0; j < LmrNetH1; ++j)
+        a1[j] = LmrNetB1[j];
+    for (int i = 0; i < LmrNetH0; ++i)
+        for (int j = 0; j < LmrNetH1; ++j)
+            a1[j] += a0[i] * LmrNetW1[i * LmrNetH1 + j];
+    i32 o = LmrNetB2, lin = LmrLinB;
+    for (int j = 0; j < LmrNetH1; ++j)
+        o += (std::max(a1[j], 0) >> LmrNetK1) * LmrNetW2[j];
+    for (int i = 0; i < LmrNetInputs; ++i)
+        lin += x[i] * LmrLinW[i];
+    return (o >> LmrNetK2) - (lin >> (LmrNetKL - LmrNetF));
+}
+
+constexpr i32 LmrNetThreshold = -1544;  // reduce one more ply below this
+
 }  // namespace
 
 Search::Worker::Worker(SharedState&                   sharedState,
@@ -1404,6 +1489,32 @@ moves_loop:  // When in check, search starts here
             // are not allowed deep, relative to rootDepth, in the search tree.
             Depth d =
               std::max(1, newDepth + std::min(-r / 1024, ss->ply < 2 * rootDepth ? 2 : 0)) + PvNode;
+
+            // At deep non-PV nodes that master reduces little, reduce one more ply when the
+            // network says this move is much less likely to fail high than the linear model
+            // over the same inputs does
+            if (!PvNode && !excludedMove && depth >= 10 && d > 1 && newDepth - d <= 4)
+            {
+                const i32 x[LmrNetInputs] = {depth,
+                                             newDepth,
+                                             moveCount,
+                                             std::clamp(ss->statScore, -60000, 60000),
+                                             cutNode,
+                                             allNode,
+                                             ss->ttPv,
+                                             ttCapture,
+                                             move == ttData.move,
+                                             bool(ttData.move),
+                                             capture,
+                                             givesCheck,
+                                             (ss + 1)->cutoffCnt,
+                                             ss->cutoffCnt,
+                                             std::clamp(int(alpha - eval), -2000, 2000),
+                                             extension,
+                                             (ss - 1)->moveCount};
+                if (lmr_net_correction(x) < LmrNetThreshold)
+                    d--;
+            }
 
             ss->reduction = newDepth - d;
             value         = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, d, true);
