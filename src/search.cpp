@@ -1398,6 +1398,15 @@ moves_loop:  // When in check, search starts here
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
+            // At deep non-PV nodes, reduce up to one ply more when static eval is far
+            // below alpha, weighed together with depth and the node's cutoff history
+            if (!PvNode && !excludedMove && depth >= 10)
+                r +=
+                  std::clamp(-17787 + 14 * std::clamp(int(alpha - eval), -500, 1000) + 679 * depth
+                               - 866 * std::min((ss + 1)->cutoffCnt, 16) + 3781 * givesCheck
+                               + 2017 * ss->ttPv + 283 * std::min(ss->cutoffCnt, 16),
+                             0, 1024);
+
             // In general we want to cap the LMR depth search at newDepth, but when
             // reduction is negative, we allow this move a limited search extension
             // beyond the first move depth. To avoid search explosion, extensions
