@@ -30,6 +30,22 @@ class Position;
 
 enum Stages : i8;
 
+// A quiet move is tactical if it lands on a square no lesser enemy piece attacks, and
+// either moves a piece attacked by a lesser one, or moves a piece that attacks no more
+// valuable enemy piece to a square from which it attacks one
+struct TacticalSquares {
+    TacticalSquares() = default;
+    explicit TacticalSquares(const Position& pos);
+
+    bool is_tactical(PieceType pt, Square from, Square to) const {
+        return !(byLesser[pt] & to)
+            && ((byLesser[pt] & from) || ((attackBigger[pt] & to) && !(attackBigger[pt] & from)));
+    }
+
+    Bitboard byLesser[KING + 1];      // squares attacked by an enemy piece lesser than pt
+    Bitboard attackBigger[KING + 1];  // squares from which pt attacks a more valuable enemy piece
+};
+
 // The MovePicker class is used to pick one legal move at a time from the
 // current position. The most important method is next_move(), which emits one
 // new legal move on every call, until there are no moves left, when

@@ -144,17 +144,21 @@ Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
 Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
 void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
-void  update_quiet_histories(
-   const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus);
-void update_all_stats(const Position& pos,
-                      Stack*          ss,
-                      Search::Worker& workerThread,
-                      Move            bestMove,
-                      Square          prevSq,
-                      SearchedList&   quietsSearched,
-                      SearchedList&   capturesSearched,
-                      Depth           depth,
-                      Move            ttMove);
+void  update_quiet_histories(const Position&        pos,
+                             Stack*                 ss,
+                             Search::Worker&        workerThread,
+                             Move                   move,
+                             int                    bonus,
+                             const TacticalSquares& tactical);
+void  update_all_stats(const Position& pos,
+                       Stack*          ss,
+                       Search::Worker& workerThread,
+                       Move            bestMove,
+                       Square          prevSq,
+                       SearchedList&   quietsSearched,
+                       SearchedList&   capturesSearched,
+                       Depth           depth,
+                       Move            ttMove);
 
 // Detect shuffling moves in order to limit search explosions. This code was
 // added in #6447 as non-regression, and so its parameters should not be tuned.
@@ -337,7 +341,8 @@ bool Search::Worker::iterative_deepening() {
 
     for (Color c : {WHITE, BLACK})
         for (int i = 0; i < UINT_16_HISTORY_SIZE; i++)
-            mainHistory[c][i] = mainHistory[c][i] * 720 / 1024;
+            for (auto& h : mainHistory[c][i])
+                h = h * 720 / 1024;
 
     // Iterative deepening loop until requested to stop or the target depth is reached
     while (rootDepth + 1 < MAX_PLY && !threads.stop
@@ -931,7 +936,8 @@ Value Search::Worker::search(
             {
                 // Bonus for a quiet ttMove that fails high
                 if (!ttCapture)
-                    update_quiet_histories(pos, ss, *this, ttData.move, 142 * depth);
+                    update_quiet_histories(pos, ss, *this, ttData.move, 142 * depth,
+                                           TacticalSquares(pos));
 
                 // Extra penalty for early quiet moves of the previous ply
                 if (prevSq != SQ_NONE && (ss - 1)->moveCount < 5 && !priorCapture)
@@ -1033,7 +1039,7 @@ Value Search::Worker::search(
     if (((ss - 1)->currentMove).is_ok() && !(ss - 1)->inCheck && !priorCapture)
     {
         int evalDiff = std::clamp(-int((ss - 1)->staticEval + ss->staticEval), -191, 177) + 60;
-        mainHistory[~us][((ss - 1)->currentMove).raw()] << evalDiff * 10;
+        mainHistory[~us][((ss - 1)->currentMove).raw()][0] << evalDiff * 10;
         if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
             && ((ss - 1)->currentMove).type_of() != PROMOTION)
             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 14;
@@ -1270,7 +1276,7 @@ moves_loop:  // When in check, search starts here
                 if (history < -4346 * depth)
                     continue;
 
-                history += 69 * mainHistory[us][move.raw()] / 32;
+                history += 69 * mainHistory[us][move.raw()][0] / 32;
 
                 // (*Scaler): Generally, lower divisors scale well
                 lmrDepth += history / lmr_divisor(depth);
@@ -1410,7 +1416,7 @@ moves_loop:  // When in check, search starts here
                 ss->statScore =
                   (973 * int(PieceValue[pos.captured_piece()]) + 124 * *ss->captureEntry) / 128;
             else
-                ss->statScore = (2236 * mainHistory[us][move.raw()]
+                ss->statScore = (2236 * mainHistory[us][move.raw()][0]
                                  + 1160 * (*contHist[0])[movedPiece][move.to_sq()]
                                  + 1082 * (*contHist[1])[movedPiece][move.to_sq()])
                               / 1024;
@@ -1662,7 +1668,7 @@ moves_loop:  // When in check, search starts here
         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq,
                                       scaledBonus * 286 / 16384);
 
-        mainHistory[~us][((ss - 1)->currentMove).raw()] << scaledBonus * 212 / 32768;
+        mainHistory[~us][((ss - 1)->currentMove).raw()][0] << scaledBonus * 212 / 32768;
 
         if (type_of(pos.piece_on(prevSq)) != PAWN && ((ss - 1)->currentMove).type_of() != PROMOTION)
             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 329 / 8192;
@@ -2039,14 +2045,15 @@ void update_all_stats(const Position& pos,
 
     if (!pos.capture_stage(bestMove))
     {
-        update_quiet_histories(pos, ss, workerThread, bestMove, bonus * 903 / 1024);
+        const TacticalSquares tactical(pos);
+        update_quiet_histories(pos, ss, workerThread, bestMove, bonus * 903 / 1024, tactical);
 
         // Decrease stats for all non-best quiet moves
         int actualMalus = malus * 1168 / 1024;
         for (Move move : quietsSearched)
         {
             actualMalus = actualMalus * 922 / 1024;
-            update_quiet_histories(pos, ss, workerThread, move, -actualMalus);
+            update_quiet_histories(pos, ss, workerThread, move, -actualMalus, tactical);
         }
     }
     else
@@ -2096,11 +2103,19 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
 
 // Updates move sorting heuristics
 
-void update_quiet_histories(
-  const Position& pos, Stack* ss, Search::Worker& workerThread, Move move, int bonus) {
+void update_quiet_histories(const Position&        pos,
+                            Stack*                 ss,
+                            Search::Worker&        workerThread,
+                            Move                   move,
+                            int                    bonus,
+                            const TacticalSquares& tactical) {
 
     Color us = pos.side_to_move();
-    workerThread.mainHistory[us][move.raw()] << bonus;  // Untuned to prevent duplicate effort
+    auto& mh = workerThread.mainHistory[us][move.raw()];
+    mh[0] << bonus;  // Untuned to prevent duplicate effort
+
+    if (tactical.is_tactical(type_of(pos.moved_piece(move)), move.from_sq(), move.to_sq()))
+        mh[1] << bonus;
 
     if (ss->ply < LOW_PLY_HISTORY_SIZE)
         workerThread.lowPlyHistory[ss->ply][move.raw()] << bonus * 734 / 1024;

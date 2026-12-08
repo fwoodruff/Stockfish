@@ -127,6 +127,36 @@ void partial_insertion_sort(ExtMove* begin, ExtMove* end, int limit) {
 }  // namespace
 
 
+TacticalSquares::TacticalSquares(const Position& pos) {
+
+    const Color    them = ~pos.side_to_move();
+    const Bitboard occ  = pos.pieces();
+
+    byLesser[PAWN]   = 0;
+    byLesser[KNIGHT] = byLesser[BISHOP] = pos.threats_by(PAWN);
+    byLesser[ROOK]  = pos.threats_by(KNIGHT) | pos.threats_by(BISHOP) | byLesser[KNIGHT];
+    byLesser[QUEEN] = pos.threats_by(ROOK) | byLesser[ROOK];
+    byLesser[KING]  = 0;
+
+    attackBigger[PAWN] = attackBigger[KNIGHT] = attackBigger[BISHOP] = attackBigger[ROOK] = 0;
+    attackBigger[QUEEN] = attackBigger[KING] = 0;
+
+    for (Bitboard b = pos.pieces(them, KNIGHT, BISHOP) | pos.pieces(them, ROOK, QUEEN); b;)
+    {
+        const Square    s  = pop_lsb(b);
+        const PieceType pt = type_of(pos.piece_on(s));
+
+        attackBigger[PAWN] |= Attacks::attacks_bb(PAWN, s, them);
+        if (pt >= ROOK)
+        {
+            attackBigger[KNIGHT] |= Attacks::attacks_bb(KNIGHT, s);
+            attackBigger[BISHOP] |= Attacks::attacks_bb(BISHOP, s, occ);
+        }
+        if (pt == QUEEN)
+            attackBigger[ROOK] |= Attacks::attacks_bb(ROOK, s, occ);
+    }
+}
+
 // Constructors of the MovePicker class. As arguments, we pass information
 // to decide which class of moves to emit, to help sorting the (presumably)
 // good moves first, and how important move ordering is at the current node.
@@ -180,16 +210,9 @@ ExtMove* MovePicker::generate_and_score() {
 
     const Color us = pos.side_to_move();
 
-    [[maybe_unused]] Bitboard threatByLesser[KING + 1];
-    if constexpr (Type == QUIETS)
-    {
-        threatByLesser[PAWN]   = 0;
-        threatByLesser[KNIGHT] = threatByLesser[BISHOP] = pos.threats_by(PAWN);
-        threatByLesser[ROOK] =
-          pos.threats_by(KNIGHT) | pos.threats_by(BISHOP) | threatByLesser[KNIGHT];
-        threatByLesser[QUEEN] = pos.threats_by(ROOK) | threatByLesser[ROOK];
-        threatByLesser[KING]  = 0;
-    }
+    [[maybe_unused]] const TacticalSquares tactical =
+      Type == QUIETS ? TacticalSquares(pos) : TacticalSquares{};
+    [[maybe_unused]] const Bitboard* threatByLesser = tactical.byLesser;
 
     const MoveList<Type> ml(pos);  // move generation
 
@@ -227,7 +250,8 @@ ExtMove* MovePicker::generate_and_score() {
             // Use a local accumulator to eliminate redundant stores to m.value
 
             // histories
-            int value = 2 * (*mainHist)[m.raw()];
+            const auto& mh    = (*mainHist)[m.raw()];
+            int         value = tactical.is_tactical(pt, from, to) ? 3 * mh[0] - mh[1] : 2 * mh[0];
             value += 2 * (*pawnHist)[pc][to];
             value += (*ch0)[pc][to];
             value += (*ch1)[pc][to];
@@ -255,7 +279,7 @@ ExtMove* MovePicker::generate_and_score() {
             if (pos.capture_stage(m))
                 m.value = PieceValue[capturedPiece] + (1 << 28);
             else
-                m.value = (*mainHist)[m.raw()] + (*ch0)[pc][to];
+                m.value = (*mainHist)[m.raw()][0] + (*ch0)[pc][to];
         }
     }
     return it;
