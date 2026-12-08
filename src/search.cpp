@@ -156,6 +156,29 @@ void update_all_stats(const Position& pos,
                       Depth           depth,
                       Move            ttMove);
 
+// Capture history of the best capture available to the side to move, keyed as in
+// move ordering; the floor when there is none
+int best_capture_history(const Position& pos, const CapturePieceToHistory& captureHistory) {
+
+    const Color    us       = pos.side_to_move();
+    const Bitboard defended = pos.threats_by(ALL_PIECES);
+    int            best     = -6000;
+
+    for (Bitboard targets = pos.pieces(~us) & ~pos.pieces(KING); targets;)
+    {
+        const Square sq        = pop_lsb(targets);
+        Bitboard     attackers = pos.attackers_to(sq) & pos.pieces(us);
+
+        if (defended & sq)
+            attackers &= ~pos.pieces(KING);
+
+        while (attackers)
+            best = std::max(best, int(captureHistory[pos.piece_on(pop_lsb(attackers))][sq][bool(
+                                    defended & sq)][type_of(pos.piece_on(sq))]));
+    }
+    return best;
+}
+
 // Detect shuffling moves in order to limit search explosions. This code was
 // added in #6447 as non-regression, and so its parameters should not be tuned.
 bool is_shuffling(Move move, Stack* const ss, const Position& pos) {
@@ -741,6 +764,7 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
+    std::fill(std::begin(rfpCaptureMean), std::end(rfpCaptureMean), 0);
     captureHistory.fill(-731);
 
     // Each thread clears its part of the dynamically-sized shared histories.
@@ -1056,6 +1080,17 @@ Value Search::Worker::search(
         Value futilityMargin = futilityMult * depth
                              - (2790 * improving + 316 * opponentWorsening) * futilityMult / 1024
                              + std::abs(correctionValue) / 187260;
+
+        // Near the margin, shift it by how well our best available capture has worked
+        // before, relative to its running mean at this depth, so that the average
+        // margin at each depth is unchanged
+        if (std::abs(eval - futilityMargin - beta) < 70)
+        {
+            const int h    = best_capture_history(pos, captureHistory);
+            int&      mean = rfpCaptureMean[depth];
+            futilityMargin -= 8 * (h - mean / 64) / 1024;
+            mean += h - mean / 64;
+        }
 
         if (eval - futilityMargin >= beta)
             return (702 * beta + 322 * eval) / 1024;

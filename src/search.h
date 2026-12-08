@@ -333,6 +333,7 @@ class Worker {
 
     // Public because they need to be updatable by the stats
     ButterflyHistory mainHistory;
+    int              rfpCaptureMean[19];  // running mean of best_capture_history() per depth, x64
     LowPlyHistory    lowPlyHistory;
 
     CapturePieceToHistory           captureHistory;
