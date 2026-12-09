@@ -378,6 +378,12 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
+    int                nullFailHold[COLOR_NB];  // fail-high rate after failed null moves, x65536
+
+    void update_null_fail_hold(Color c, bool failed, bool failHigh) {
+        if (failed)
+            nullFailHold[c] += (65536 * failHigh - nullFailHold[c]) / 64;
+    }
 
     Position  rootPos;
     RootMoves rootMoves;

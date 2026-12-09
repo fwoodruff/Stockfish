@@ -757,7 +757,8 @@ void Search::Worker::clear() {
                     for (auto& h : to)
                         h.fill(-553);
 
-    ttMoveHistory = -40;
+    ttMoveHistory       = -40;
+    nullFailHold[WHITE] = nullFailHold[BLACK] = 4050 * 16;
 
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
@@ -803,7 +804,7 @@ Value Search::Worker::search(
     Depth extension, newDepth;
     Value bestValue, value, eval, maxValue, probCutBeta;
     bool  givesCheck, improving, priorCapture, opponentWorsening;
-    bool  capture, ttCapture;
+    bool  capture, ttCapture, nullFailed = false;
     int   priorReduction, staticEvalDiff;
     Piece movedPiece;
 
@@ -1113,9 +1114,16 @@ Value Search::Worker::search(
             }
         }
         // If the null move search only just failed low, a real move is likely
-        // to hold beta, so search the rest of the node one ply shallower.
-        else if (nullValue < beta && nullValue >= beta - 57 && depth >= 2)
-            depth--;
+        // to hold beta, so search the rest of the node one ply shallower. How near
+        // is near enough follows how often nodes still fail high after a failed
+        // null move search.
+        else if (nullValue < beta)
+        {
+            nullFailed = true;
+            if (nullValue >= beta - std::max(0, 57 + (nullFailHold[us] / 16 - 4010) / 4)
+                && depth >= 2)
+                depth--;
+        }
     }
 
     improving |= ss->staticEval >= beta;
@@ -1165,7 +1173,10 @@ Value Search::Worker::search(
                                probCutDepth + 1, move, unadjustedStaticEval, tt.generation());
 
                 if (!is_decisive(value))
+                {
+                    update_null_fail_hold(us, nullFailed, true);
                     return value - (probCutBeta - beta);
+                }
             }
         }
     }
@@ -1176,7 +1187,10 @@ moves_loop:  // When in check, search starts here
     probCutBeta = beta + 404;
     if ((ttData.bound & BOUND_LOWER) && ttData.depth >= depth - 4 && ttData.value >= probCutBeta
         && !is_decisive(beta) && is_valid(ttData.value) && !is_decisive(ttData.value) && !seekMate)
+    {
+        update_null_fail_hold(us, nullFailed, true);
         return probCutBeta;
+    }
 
     const PieceToHistory* contHist[] = {
       (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
@@ -1358,6 +1372,7 @@ moves_loop:  // When in check, search starts here
                     update_correction_history(pos, ss, *this, 1098 * bonus / 1024);
                 }
 
+                update_null_fail_hold(us, nullFailed, true);
                 return value;
             }
 
@@ -1625,6 +1640,8 @@ moves_loop:  // When in check, search starts here
         if (move != bestMove && moveCount <= SEARCHEDLIST_CAPACITY)
             (capture ? capturesSearched : quietsSearched).push_back(move);
     }
+
+    update_null_fail_hold(us, nullFailed, bestValue >= beta);
 
     // Step 23. Check for mate and stalemate, otherwise update best move and history stats
 
