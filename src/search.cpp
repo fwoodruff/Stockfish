@@ -92,21 +92,52 @@ const std::array<int, MAX_MOVES> reductions = [] {
 // (*Scaler) All tuned parameters at time controls shorter than
 // optimized for require verifications at longer time controls.
 
-int correction_value(const Worker& w, const Position& pos, const Stack* const ss) {
+using CorrTerms = std::array<int, 6>;  // pawn, minor, non-pawn, continuation 2/4/6 plies
+
+constexpr CorrTerms TunedCorrWeights = {14120, 9650, 12401, 8335, 8337, 6237};
+
+int correction_value(const Worker& w, const Position& pos, const Stack* const ss, CorrTerms& t) {
     const auto  m      = (ss - 1)->currentMove;
     const auto& shared = w.sharedHistory;
-    const int   pcv    = shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))];
-    const int   micv   = shared.minor_piece_correction_entry(pos).minor;
-    const int   wnpcv  = shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite;
-    const int   bnpcv  = shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack;
-    const int   cntcv =
-      m.is_ok()
-          ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-            + 8337 * (*(ss - 4)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-            + 6237 * (*(ss - 6)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-          : 76511;
+    const auto  cont   = [&](int k) -> int {
+        return m.is_ok()
+                  ? (*(ss - k)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
+                  : 0;
+    };
+    t = {shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))],
+         shared.minor_piece_correction_entry(pos).minor,
+         shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite
+           + shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack,
+         cont(2),
+         cont(4),
+         cont(6)};
 
-    return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
+    int cv = m.is_ok() ? 0 : 76511;
+    for (int i = 0; i < 6; ++i)
+        cv += w.corrWeights[i] / 16 * t[i];
+    return cv;
+}
+
+// Shift the balance of the correction terms towards the observed error (normalised
+// LMS), keeping the norm of the weights so that only the balance adapts.
+void update_correction_weights(Worker& w, const CorrTerms& t, int error, Depth depth) {
+    constexpr double TunedNorm2 = [] {
+        double s = 0;
+        for (int x : TunedCorrWeights)
+            s += 256.0 * x * x;
+        return s;
+    }();
+    int    power = 51;
+    double n2    = 0;
+    for (int x : t)
+        power += x * x / 1024;
+    for (int i = 0; i < 6; ++i)
+    {
+        w.corrWeights[i] += error * t[i] * std::min(depth, 20) / (64 * power);
+        n2 += double(w.corrWeights[i]) * w.corrWeights[i];
+    }
+    for (int& cw : w.corrWeights)
+        cw = int(std::lround(cw * std::sqrt(TunedNorm2 / n2)));
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -756,6 +787,8 @@ void Search::Worker::clear() {
                         h.fill(-553);
 
     ttMoveHistory = -40;
+    for (int i = 0; i < 6; ++i)
+        corrWeights[i] = 16 * TunedCorrWeights[i];
 
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
@@ -857,7 +890,8 @@ Value Search::Worker::search(
     (ss + 2)->cutoffCnt        = 0;
     (ss + 1)->priorNMPFailHigh = 0;
 
-    const auto correctionValue = correction_value(*this, pos, ss);
+    CorrTerms  corrTerms;
+    const auto correctionValue = correction_value(*this, pos, ss, corrTerms);
 
     // Step 4. Transposition table lookup
     excludedMove                   = ss->excludedMove;
@@ -1703,6 +1737,12 @@ moves_loop:  // When in check, search starts here
           std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 19) / 128,
                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
         update_correction_history(pos, ss, *this, 1057 * bonus / 1024);
+
+        if (!excludedMove)
+            update_correction_weights(*this, corrTerms,
+                                      std::clamp(int(bestValue - unadjustedStaticEval), -500, 500)
+                                        - correctionValue / 131072,
+                                      depth);
     }
 
     // The search is now complete
@@ -1783,7 +1823,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
         bestValue = futilityBase = -VALUE_INFINITE;
     else
     {
-        const auto correctionValue = correction_value(*this, pos, ss);
+        CorrTerms  corrTerms;
+        const auto correctionValue = correction_value(*this, pos, ss, corrTerms);
 
         if (ss->ttHit)
         {
