@@ -312,6 +312,25 @@ class SearchManager {
     const UpdateContext& updates;
 };
 
+// Online balance of the correction history terms. The weights start at the
+// tuned values and follow the correction error by normalised LMS, with their
+// norm held fixed, so only the balance between the terms adapts.
+struct CorrectionBalance {
+    static constexpr int                N    = 6;
+    static constexpr std::array<int, N> Base = {14120, 9650, 12401, 8335, 8337, 6237};
+
+    void reset() {
+        for (int i = 0; i < N; ++i)
+            u[i] = w[i] = Base[i];
+    }
+    void update(const std::array<int, N>& x, int target, int correctionValue, Depth depth);
+
+    std::array<int, N> w;
+
+   private:
+    std::array<float, N> u;
+};
+
 // Search::Worker is the class that does the actual search.
 // It is instantiated once per thread, and it is responsible for keeping track
 // of the search history, and storing data required for the search.
@@ -338,8 +357,9 @@ class Worker {
     CapturePieceToHistory           captureHistory;
     CorrectionHistory<Continuation> continuationCorrectionHistory;
 
-    TTMoveHistory    ttMoveHistory;
-    SharedHistories& sharedHistory;
+    TTMoveHistory     ttMoveHistory;
+    CorrectionBalance corrBalance;
+    SharedHistories&  sharedHistory;
     ContinuationHistory (&continuationHistory)[2][2];
 
    private:
