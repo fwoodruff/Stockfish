@@ -740,7 +740,8 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
-    nmpParentHistMean = 0;
+    nmpTermMean            = 0;
+    cutFailHighRate[WHITE] = cutFailHighRate[BLACK] = 51200;
 
     mainHistory.fill(-5);
     captureHistory.fill(-731);
@@ -804,7 +805,7 @@ Value Search::Worker::search(
     Value bestValue, value, eval, maxValue, probCutBeta;
     bool  givesCheck, improving, priorCapture, opponentWorsening;
     bool  capture, ttCapture;
-    int   priorReduction;
+    int   priorReduction, nmpTerm;
     Piece movedPiece;
 
     SearchedList capturesSearched;
@@ -1064,15 +1065,15 @@ Value Search::Worker::search(
     }
 
     // Step 10. Null move search with verification search
-    // A parent move with a better history than usual (relative to the running mean)
-    // makes the null move less likely to hold
+    // A parent move with a better history than usual makes the null move less likely
+    // to hold, a high recent fail-high rate at our cut nodes more likely. The term is
+    // centred on its own running mean.
+    nmpTerm = std::clamp((ss - 1)->statScore / 125, -200, 200) - cutFailHighRate[us] / 100;
     if (cutNode && !excludedMove)
-        nmpParentHistMean +=
-          (std::clamp((ss - 1)->statScore / 125, -200, 200) * 1024 - nmpParentHistMean) / 256;
+        nmpTermMean += (nmpTerm * 1024 - nmpTermMean) / 256;
 
     if (cutNode
-        && ss->staticEval + 50 * ss->priorNMPFailHigh
-               - std::clamp((ss - 1)->statScore / 125, -200, 200) + nmpParentHistMean / 1024
+        && ss->staticEval + 50 * ss->priorNMPFailHigh - nmpTerm + nmpTermMean / 1024
              >= beta - 14 * depth - 46 * improving + 368
         && !excludedMove && pos.non_pawn_material(us) && ss->ply >= nmpMinPly && beta >= -2028)
     {
@@ -1628,6 +1629,9 @@ moves_loop:  // When in check, search starts here
         if (move != bestMove && moveCount <= SEARCHEDLIST_CAPACITY)
             (capture ? capturesSearched : quietsSearched).push_back(move);
     }
+
+    if (cutNode && !excludedMove)
+        cutFailHighRate[us] += (65536 * (bestValue >= beta) - cutFailHighRate[us]) / 128;
 
     // Step 23. Check for mate and stalemate, otherwise update best move and history stats
 

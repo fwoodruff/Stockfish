@@ -378,7 +378,8 @@ class Worker {
     usize              pvIdx, pvLast;
     RelaxedAtomic<u64> nodes, tbHits, bestMoveChanges;
     int                selDepth, nmpMinPly;
-    int                nmpParentHistMean;  // running mean of the parent history term, x1024
+    int                nmpTermMean;                // running mean of the null move term, x1024
+    int                cutFailHighRate[COLOR_NB];  // fail-high rate at the side's cut nodes, x65536
 
     Position  rootPos;
     RootMoves rootMoves;
