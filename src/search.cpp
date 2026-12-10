@@ -1433,14 +1433,20 @@ moves_loop:  // When in check, search starts here
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
-            // At deep non-PV nodes, reduce up to one ply more when static eval is far
-            // below alpha, weighed together with depth and the node's cutoff history
+            // At deep non-PV nodes, reduce up to one ply more when several signals agree
+            // the move is hopeless: static eval far below alpha, depth, the node's cutoff
+            // history and the previous move's history. Depth alone never suffices. When
+            // the signals agree strongly at very deep nodes, reduce a second ply.
             if (!PvNode && !excludedMove && depth >= 10)
-                r +=
-                  std::clamp(-13000 + 14 * std::clamp(int(alpha - eval), -500, 1000) + 679 * depth
-                               - 866 * std::min((ss + 1)->cutoffCnt, 16) + 3781 * givesCheck
-                               + 2017 * ss->ttPv + 283 * std::min(ss->cutoffCnt, 16),
-                             0, 1024);
+            {
+                int hopeless = -13000 + 14 * std::clamp(int(alpha - eval), -500, 1000)
+                             + 679 * std::min(int(depth), 18)
+                             - 866 * std::min((ss + 1)->cutoffCnt, 16) + 3781 * givesCheck
+                             + 2017 * ss->ttPv + 283 * std::min(ss->cutoffCnt, 16)
+                             + std::clamp((ss - 1)->statScore, -20000, 60000) / 40;
+                r += std::clamp(hopeless, 0, 1024)
+                   + (depth >= 17) * std::clamp((hopeless - 1024) / 2, 0, 1024);
+            }
 
             // In general we want to cap the LMR depth search at newDepth, but when
             // reduction is negative, we allow this move a limited search extension
