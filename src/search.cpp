@@ -1409,6 +1409,11 @@ moves_loop:  // When in check, search starts here
             if ((ss + 1)->cutoffCnt > 1)
                 r += 257 + 1061 * ((ss + 1)->cutoffCnt > 2) + 1154 * allNode;
 
+            // Increase reduction if the earlier moves were all dismissed without a searched
+            // refutation (such cheap refutations leave their values just below alpha)
+            else if (depth >= 8 && !(ss + 1)->cutoffCnt && moveCount >= 4 && bestValue > alpha - 50)
+                r += 1024;
+
             // For first picked move (ttMove) reduce reduction
             else if (move == ttData.move)
                 r -= 1909;
