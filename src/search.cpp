@@ -1396,9 +1396,10 @@ moves_loop:  // When in check, search starts here
             r -= moveCount * 70;
             r -= std::abs(correctionValue) / 25622;
 
-            // Increase reduction for cut nodes, unless the null move search was refuted statically
-            if (cutNode && !nullRefutedStatically)
-                r += 4267 + 1031 * !ttData.move;
+            // Increase reduction for cut nodes, by two plies less if the null move search was
+            // refuted statically
+            if (cutNode)
+                r += 4267 + 1031 * !ttData.move - 2048 * nullRefutedStatically;
 
             // Increase reduction if ttMove is a capture
             if (ttCapture)
