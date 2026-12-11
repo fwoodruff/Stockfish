@@ -801,7 +801,7 @@ Value Search::Worker::search(
     Depth extension, newDepth;
     Value bestValue, value, eval, maxValue, probCutBeta;
     bool  givesCheck, improving, priorCapture, opponentWorsening;
-    bool  capture, ttCapture;
+    bool  capture, ttCapture, nullRefutedStatically = false;
     int   priorReduction;
     Piece movedPiece;
 
@@ -1073,11 +1073,17 @@ Value Search::Worker::search(
         Depth R = 7 + depth / 3 + std::clamp((ss->staticEval - beta) / 261, 0, ss->ply / 2)
                 - int(threadIdx & 1);
         R -= seekMate * R / 2;
+        int cutoffs = (ss + 1)->cutoffCnt;
         do_null_move(pos, ss);
 
         Value nullValue = -search<NonPV>(pos, ss + 1, -beta, -beta + 1, depth - R, false);
 
         undo_null_move(pos);
+
+        // At sufficient depth, a null move search that failed without a cutoff on a searched move
+        // was refuted statically
+        nullRefutedStatically =
+          depth >= 8 && nullValue < beta && !ttData.move && (ss + 1)->cutoffCnt == cutoffs;
 
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
@@ -1390,8 +1396,8 @@ moves_loop:  // When in check, search starts here
             r -= moveCount * 70;
             r -= std::abs(correctionValue) / 25622;
 
-            // Increase reduction for cut nodes
-            if (cutNode)
+            // Increase reduction for cut nodes, unless the null move search was refuted statically
+            if (cutNode && !nullRefutedStatically)
                 r += 4267 + 1031 * !ttData.move;
 
             // Increase reduction if ttMove is a capture
