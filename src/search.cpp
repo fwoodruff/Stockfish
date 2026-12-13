@@ -1645,7 +1645,9 @@ moves_loop:  // When in check, search starts here
     else if (bestMove)
     {
         update_all_stats(pos, ss, *this, bestMove, prevSq, quietsSearched, capturesSearched,
-                         depth + (!ss->inCheck && ss->staticEval <= bestValue), ttData.move);
+                         depth + (!ss->inCheck && ss->staticEval <= bestValue)
+                           + (ttData.move && bestMove != ttData.move),
+                         ttData.move);
         if (!PvNode)
             ttMoveHistory << (bestMove == ttData.move ? 948 : -786);
     }
