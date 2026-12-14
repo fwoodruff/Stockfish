@@ -1465,6 +1465,13 @@ moves_loop:  // When in check, search starts here
                 if (newDepth > d)
                     value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
 
+                // A late quiet move that still beats alpha after the re-search is a surprise:
+                // resolve it early by searching one ply deeper.
+                if (!PvNode && value > alpha && !capture && moveCount >= 6 && !doDeeperSearch
+                    && !doShallowerSearch && !is_decisive(value))
+                    value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha,
+                                           std::max(newDepth, d) + 1, !cutNode);
+
                 // Post LMR continuation history updates
                 update_continuation_histories(ss, movedPiece, move.to_sq(), 1305);
             }
