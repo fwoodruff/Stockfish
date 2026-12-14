@@ -809,6 +809,7 @@ Value Search::Worker::search(
 
     SearchedList capturesSearched;
     SearchedList quietsSearched;
+    bool         lmrFalseAlarm = false;
 
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers();
@@ -1432,6 +1433,10 @@ moves_loop:  // When in check, search starts here
             if (allNode)
                 r += r * 268 / (256 * depth + 286);
 
+            // Reduce less at expected ALL nodes once a reduced search here proved a false alarm
+            if (allNode && lmrFalseAlarm)
+                r -= 1024;
+
             // When seeking a mate, reduce non-checking moves more and checking moves less
             if (seekMate && r > 0)
                 r += (givesCheck ? -r : r) / 4;
@@ -1463,7 +1468,10 @@ moves_loop:  // When in check, search starts here
                 newDepth += doDeeperSearch - doShallowerSearch;
 
                 if (newDepth > d)
+                {
                     value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
+                    lmrFalseAlarm |= value <= alpha;
+                }
 
                 // Post LMR continuation history updates
                 update_continuation_histories(ss, movedPiece, move.to_sq(), 1305);
