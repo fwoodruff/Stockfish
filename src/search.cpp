@@ -75,6 +75,8 @@ constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 constexpr int SEARCHEDLIST_CAPACITY = 32;
 using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
 
+constexpr int captureHistoryDefault = -731;
+
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -338,6 +340,13 @@ bool Search::Worker::iterative_deepening() {
     for (Color c : {WHITE, BLACK})
         for (int i = 0; i < UINT_16_HISTORY_SIZE; i++)
             mainHistory[c][i] = mainHistory[c][i] * 720 / 1024;
+
+    // Partially refresh the capture history with every new root position
+    for (auto& byPiece : captureHistory)
+        for (auto& byTo : byPiece)
+            for (auto& byAttacked : byTo)
+                for (auto& entry : byAttacked)
+                    entry = (entry - captureHistoryDefault) * 3 / 4 + captureHistoryDefault;
 
     // Iterative deepening loop until requested to stop or the target depth is reached
     while (rootDepth + 1 < MAX_PLY && !threads.stop
@@ -743,7 +752,7 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
-    captureHistory.fill(-731);
+    captureHistory.fill(captureHistoryDefault);
 
     // Each thread clears its part of the dynamically-sized shared histories.
     // The constant-size continuation history is initialized by thread 0 of each NUMA node.
