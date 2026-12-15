@@ -333,7 +333,11 @@ bool Search::Worker::iterative_deepening() {
     u64  totalEffort        = 0;
     bool uciPvSent          = false;
 
-    lowPlyHistory.fill(105);
+    // Keep the low ply history from the previous move, shifted down by 2 plies
+    for (usize i = 0; i + 2 < LOW_PLY_HISTORY_SIZE; ++i)
+        lowPlyHistory[i] = lowPlyHistory[i + 2];
+    for (usize i = LOW_PLY_HISTORY_SIZE - 2; i < LOW_PLY_HISTORY_SIZE; ++i)
+        lowPlyHistory[i].fill(105);
 
     for (Color c : {WHITE, BLACK})
         for (int i = 0; i < UINT_16_HISTORY_SIZE; i++)
@@ -743,6 +747,7 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 // Reset histories, usually before a new game
 void Search::Worker::clear() {
     mainHistory.fill(-5);
+    lowPlyHistory.fill(105);
     captureHistory.fill(-731);
 
     // Each thread clears its part of the dynamically-sized shared histories.
