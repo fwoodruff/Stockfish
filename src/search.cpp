@@ -1680,7 +1680,7 @@ moves_loop:  // When in check, search starts here
     {
         assert(priorCapture);
 
-        *(ss - 1)->captureEntry << 847;
+        *(ss - 1)->captureEntry << (priorReduction >= 2 ? 847 / 2 : 847);
     }
 
     if (PvNode)
