@@ -272,7 +272,7 @@ ExtMove* MovePicker::generate_and_score() {
     const MoveList<Type> ml(pos);  // move generation
 
     [[maybe_unused]] const Bitboard threats =
-      Type == CAPTURES && ml.size() ? pos.threats_by(ALL_PIECES) : 0;
+      Type != EVASIONS && ml.size() ? pos.threats_by(ALL_PIECES) : 0;
 
     const auto* mainHist = Type != CAPTURES ? &(*mainHistory)[us] : nullptr;
     const auto* pawnHist = Type == QUIETS ? &sharedHistory->pawn_entry(pos) : nullptr;
@@ -317,6 +317,13 @@ ExtMove* MovePicker::generate_and_score() {
             // or bonus for escaping an attack by a lesser piece.
             int v = 20 * (bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to));
             value += PieceValue[pt] * v;
+
+            // smaller bonus for escaping an attack by an equal or more valuable piece
+            if (pt >= KNIGHT && pt <= QUEEN)
+            {
+                const Bitboard other = threats & ~threatByLesser[pt];
+                value += 2048 * (bool(other & from) - bool(other & to));
+            }
 
             if (lph)
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
