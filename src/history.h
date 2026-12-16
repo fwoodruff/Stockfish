@@ -159,7 +159,7 @@ using PawnHistory = DynStats<AtomicStats<i16, 8192, PIECE_NB, SQUARE_NB>, PAWN_H
 // see https://www.chessprogramming.org/Static_Evaluation_Correction_History
 template<typename T, int D>
 struct CorrectionBundle {
-    StatsEntry<T, D, true> pawn[2];  // Indexed by queen exists
+    StatsEntry<T, D, true> pawn[3];  // Indexed by heavy piece bucket
     StatsEntry<T, D, true> minor;
     StatsEntry<T, D, true> nonPawnWhite;
     StatsEntry<T, D, true> nonPawnBlack;
@@ -167,6 +167,7 @@ struct CorrectionBundle {
     void fill(T val) {
         pawn[0]      = val;
         pawn[1]      = val;
+        pawn[2]      = val;
         minor        = val;
         nonPawnWhite = val;
         nonPawnBlack = val;
