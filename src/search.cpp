@@ -101,9 +101,11 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     const int   bnpcv  = shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack;
     const int   cntcv =
       m.is_ok()
-          ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-            + 8337 * (*(ss - 4)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
-            + 6237 * (*(ss - 6)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
+          ? 8335 * (*(ss - 2)->continuationCorrectionHistory)[0][pos.piece_on(m.to_sq())][m.to_sq()]
+            + 8337
+                * (*(ss - 4)->continuationCorrectionHistory)[1][pos.piece_on(m.to_sq())][m.to_sq()]
+            + 6237
+                * (*(ss - 6)->continuationCorrectionHistory)[1][pos.piece_on(m.to_sq())][m.to_sq()]
           : 76511;
 
     return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
@@ -133,9 +135,9 @@ void update_correction_history(const Position& pos,
     {
         const Square to = m.to_sq();
         const Piece  pc = pos.piece_on(to);
-        (*(ss - 2)->continuationCorrectionHistory)[pc][to] << bonus * 124 / 128;
-        (*(ss - 4)->continuationCorrectionHistory)[pc][to] << bonus * 70 / 128;
-        (*(ss - 6)->continuationCorrectionHistory)[pc][to] << bonus * 32 / 128;
+        (*(ss - 2)->continuationCorrectionHistory)[0][pc][to] << bonus * 124 / 128;
+        (*(ss - 4)->continuationCorrectionHistory)[1][pc][to] << bonus * 70 / 128;
+        (*(ss - 6)->continuationCorrectionHistory)[1][pc][to] << bonus * 32 / 128;
     }
 }
 
@@ -302,7 +304,7 @@ bool Search::Worker::iterative_deepening() {
     {
         (ss - i)->continuationHistory =
           &continuationHistory[0][0][NO_PIECE][0];  // Use as a sentinel
-        (ss - i)->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
+        (ss - i)->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE_TYPE][0];
         (ss - i)->staticEval                    = VALUE_NONE;
     }
 
@@ -708,9 +710,9 @@ void Search::Worker::do_move(
     const Piece  pc = pos.moved_piece(move);
     const Square to = move.to_sq();
 
-    prefetch(&(*(&ss - 1)->continuationCorrectionHistory)[pc][to]);
-    prefetch(&(*(&ss - 3)->continuationCorrectionHistory)[pc][to]);
-    prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[pc][to]);
+    prefetch(&(*(&ss - 1)->continuationCorrectionHistory)[0][pc][to]);
+    prefetch(&(*(&ss - 3)->continuationCorrectionHistory)[1][pc][to]);
+    prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[1][pc][to]);
 
     if (capture)
         ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));
@@ -722,14 +724,14 @@ void Search::Worker::do_move(
 
     ss.currentMove                   = move;
     ss.continuationHistory           = &continuationHistory[ss.inCheck][capture][pc][to];
-    ss.continuationCorrectionHistory = &continuationCorrectionHistory[pc][to];
+    ss.continuationCorrectionHistory = &continuationCorrectionHistory[type_of(pc)][to];
 }
 
 void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
     pos.do_null_move();
     ss->currentMove                   = Move::null();
     ss->continuationHistory           = &continuationHistory[0][0][NO_PIECE][0];
-    ss->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
+    ss->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE_TYPE][0];
 }
 
 void Search::Worker::undo_move(Position& pos, const Move move) {

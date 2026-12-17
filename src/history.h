@@ -176,11 +176,12 @@ struct CorrectionBundle {
 using UnifiedCorrectionHistory =
   DynStats<CorrectionBundle<i16, CORRECTION_HISTORY_LIMIT>, CORRHIST_BASE_SIZE>;
 
-// PieceToCorrectionHistory is addressed by a move's [piece][to]
-using PieceToCorrectionHistory = Stats<i16, CORRECTION_HISTORY_LIMIT, PIECE_NB, SQUARE_NB>;
+// Index by [0 for an immediate reply, 1 for a later move][piece][to].
+using PieceToCorrectionHistory = Stats<i16, CORRECTION_HISTORY_LIMIT, 2, PIECE_NB, SQUARE_NB>;
 
-// ContinuationCorrectionHistory is the combined correction history of a given pair of moves
-using ContinuationCorrectionHistory = MultiArray<PieceToCorrectionHistory, PIECE_NB, SQUARE_NB>;
+// The two moves are always by opposite sides, so only the later piece needs a color.
+using ContinuationCorrectionHistory =
+  MultiArray<PieceToCorrectionHistory, PIECE_TYPE_NB, SQUARE_NB>;
 
 using TTMoveHistory = StatsEntry<i16, 8192>;
 
