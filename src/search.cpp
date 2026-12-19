@@ -739,7 +739,8 @@ void Search::Worker::do_move(
     prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[pc][to]);
 
     if (capture)
-        ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));
+        ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES),
+                                         pos.threats_by(PAWN));
 
     ++nodes;
 
@@ -1244,8 +1245,8 @@ moves_loop:  // When in check, search starts here
             if (capture || givesCheck)
             {
                 const Piece capturedPiece = pos.piece_on(move.to_sq());
-                const int   captHist =
-                  capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));
+                const int   captHist      = capture_entry(
+                  captureHistory, pos, move, pos.threats_by(ALL_PIECES), pos.threats_by(PAWN));
 
                 // Futility pruning for captures
                 if (!givesCheck && lmrDepth < 8)
@@ -1971,6 +1972,7 @@ void update_all_stats(const Position& pos,
 
     CapturePieceToHistory& captureHistory = workerThread.captureHistory;
     const Bitboard         threats        = pos.threats_by(ALL_PIECES);
+    const Bitboard         pawnThreats    = pos.threats_by(PAWN);
 
     int bonus = std::min(133 * depth - 85, 1379) + 378 * (bestMove == ttMove)
               + 38 * (ss - 1)->statScore / 1024;
@@ -1995,7 +1997,7 @@ void update_all_stats(const Position& pos,
     else
     {
         // Increase stats for the best move in case it was a capture move
-        capture_entry(captureHistory, pos, bestMove, threats) << bonus * 1423 / 1024;
+        capture_entry(captureHistory, pos, bestMove, threats, pawnThreats) << bonus * 1423 / 1024;
     }
 
     // Extra penalty for a quiet early move that was not a TT move in
@@ -2005,7 +2007,7 @@ void update_all_stats(const Position& pos,
 
     // Decrease stats for all non-best capture moves
     for (const Move move : capturesSearched)
-        capture_entry(captureHistory, pos, move, threats) << -malus * 1380 / 1024;
+        capture_entry(captureHistory, pos, move, threats, pawnThreats) << -malus * 1380 / 1024;
 }
 
 

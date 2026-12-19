@@ -132,14 +132,24 @@ using LowPlyHistory = Stats<i16, 7183, LOW_PLY_HISTORY_SIZE, UINT_16_HISTORY_SIZ
 
 using CaptureHistoryEntry = StatsEntry<i16, 10692>;
 
-// CapturePieceToHistory is addressed by a move's [piece][to][attacked to][captured piece type]
+// CapturePieceToHistory is addressed by a move's [piece][to][captured piece type and defence]
 using CapturePieceToHistory =
-  MultiArray<CaptureHistoryEntry, PIECE_NB, SQUARE_NB, 2, PIECE_TYPE_NB>;
+  MultiArray<CaptureHistoryEntry, PIECE_NB, SQUARE_NB, 2 * PIECE_TYPE_NB>;
 
+// The last index is 2 * captured piece type + whether the destination is attacked.
+// Pawns to rooks defended by a pawn use the entries of kings and piece type 7
+// instead, which are never captured.
 template<typename History>
-auto& capture_entry(History& history, const Position& pos, Move m, Bitboard threats) {
-    const Square to = m.to_sq();
-    return history[pos.moved_piece(m)][to][bool(threats & to)][type_of(pos.piece_on(to))];
+auto& capture_entry(
+  History& history, const Position& pos, Move m, Bitboard threats, Bitboard pawnThreats) {
+    const Square to     = m.to_sq();
+    const int    victim = type_of(pos.piece_on(to));
+
+    int index = 2 * victim + bool(threats & to);
+    if ((pawnThreats & to) && victim >= PAWN && victim <= ROOK)
+        index = 11 + victim;
+
+    return history[pos.moved_piece(m)][to][index];
 }
 
 // PieceToHistory is like ButterflyHistory but is addressed by a move's [piece][to]
