@@ -740,6 +740,8 @@ void Search::Worker::do_move(
 
     if (capture)
         ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));
+    else
+        ss.pawnEntry = &sharedHistory.pawn_entry(pos)[pc][to];
 
     ++nodes;
 
@@ -1040,9 +1042,8 @@ Value Search::Worker::search(
     {
         int evalDiff = std::clamp(-staticEvalDiff, -191, 177) + 60;
         mainHistory[~us][(ss - 1)->currentMove.raw()] << evalDiff * 10;
-        if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
-            && (ss - 1)->currentMove.type_of() != PROMOTION)
-            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 14;
+        if (!ttHit && (ss - 1)->currentMove.type_of() != PROMOTION)
+            *(ss - 1)->pawnEntry << evalDiff * 14;
     }
 
 
@@ -1624,8 +1625,8 @@ moves_loop:  // When in check, search starts here
 
         mainHistory[~us][(ss - 1)->currentMove.raw()] << scaledBonus * 212 / 32768;
 
-        if (type_of(pos.piece_on(prevSq)) != PAWN && (ss - 1)->currentMove.type_of() != PROMOTION)
-            sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 329 / 8192;
+        if ((ss - 1)->currentMove.type_of() != PROMOTION)
+            *(ss - 1)->pawnEntry << scaledBonus * 329 / 8192;
     }
 
     // Bonus for the prior capture that caused the fail low
