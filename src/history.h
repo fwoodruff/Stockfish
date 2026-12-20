@@ -31,6 +31,7 @@
 
 #include "memory.h"
 #include "misc.h"
+#include "nnue/features/full_threats.h"
 #include "position.h"
 
 namespace Stockfish {
@@ -183,6 +184,100 @@ using PieceToCorrectionHistory = Stats<i16, CORRECTION_HISTORY_LIMIT, PIECE_NB, 
 using ContinuationCorrectionHistory = MultiArray<PieceToCorrectionHistory, PIECE_NB, SQUARE_NB>;
 
 using TTMoveHistory = StatsEntry<i16, 8192>;
+
+// EffectHistory learns, during a game, the value of attack and defence relationships
+// that the static evaluation misjudges. A move is the sparse list of relationships
+// (NNUE dirty threats) it adds (+1) or removes (-1), indexed by attacker colour,
+// threatened piece and threatened square. Weights are White-relative, in 1/Scale of
+// an evaluation point, and are trained by comparing sibling quiet moves.
+class EffectHistory {
+   public:
+    static constexpr int Scale      = 64;
+    static constexpr int Size       = COLOR_NB * PIECE_NB * SQUARE_NB;
+    static constexpr int MaxChanges = 96;  // capacity of DirtyThreatList
+
+    // Encoded feature change: index + 1, negated for a removed relationship
+    using Change = i16;
+
+    static int index(DirtyThreat dt) {
+        return (color_of(dt.pc()) * PIECE_NB + dt.threatened_pc()) * SQUARE_NB + dt.threatened_sq();
+    }
+    // Only pairs that are NNUE threat features count. Some SIMD paths also report
+    // excluded pairs, which would otherwise make the search architecture dependent.
+    static bool counted(DirtyThreat dt) {
+        return Eval::NNUE::Features::FullThreats::map[type_of(dt.pc()) - 1]
+                                                     [type_of(dt.threatened_pc()) - 1]
+            >= 0;
+    }
+    static Change encode(DirtyThreat dt) { return dt.add() ? index(dt) + 1 : -(index(dt) + 1); }
+
+    void clear() { std::fill(std::begin(weights), std::end(weights), 0); }
+    void age() {
+        for (auto& w : weights)
+            w /= 2;
+    }
+
+    // Predicted value of a move's effects for the mover, in 1/Scale of an evaluation point
+    int value(const DirtyThreatList& changes, Color mover) const {
+        int sum = 0;
+        for (const DirtyThreat dt : changes)
+            if (counted(dt))
+                sum += dt.add() ? weights[index(dt)] : -weights[index(dt)];
+        return mover == WHITE ? sum : -sum;
+    }
+
+    // The winner scored above the loser: if the static evaluations plus the predicted
+    // effects do not rank it at least one point higher, move the weights of their
+    // difference toward the margin (both evaluations from the mover's point of view).
+    void train(const DirtyThreatList& winner,
+               const Change*          loser,
+               int                    loserCount,
+               Color                  mover,
+               Value                  winnerEval,
+               Value                  loserEval) {
+        // Coalesce identical features so that common effects cancel
+        int idx[2 * MaxChanges], val[2 * MaxChanges];
+        int n = 0;
+
+        const auto add = [&](int f, int x) {
+            for (int i = 0; i < n; ++i)
+                if (idx[i] == f)
+                {
+                    val[i] += x;
+                    return;
+                }
+            idx[n]   = f;
+            val[n++] = x;
+        };
+        for (const DirtyThreat dt : winner)
+            if (counted(dt))
+                add(index(dt), dt.add() ? 1 : -1);
+        for (int i = 0; i < loserCount; ++i)
+            add(std::abs(loser[i]) - 1, loser[i] > 0 ? -1 : 1);
+
+        const int sign = mover == WHITE ? 1 : -1;
+        int       dot = 0, norm = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            dot += val[i] * weights[idx[i]];
+            norm += val[i] * val[i];
+        }
+
+        const int error = Scale * (1 + loserEval - winnerEval) - sign * dot;
+        if (error > 0 && norm > 0)
+        {
+            const int step = std::min(error, 128 * Scale);
+            for (int i = 0; i < n; ++i)
+            {
+                const int w     = weights[idx[i]] + sign * val[i] * step / (4 * norm);
+                weights[idx[i]] = i16(std::clamp(w, -32767, 32767));
+            }
+        }
+    }
+
+   private:
+    i16 weights[Size] = {};
+};
 
 struct ContinuationHistoryBlock {
     ContinuationHistory table[2][2];

@@ -363,6 +363,8 @@ bool Search::Worker::iterative_deepening() {
     double timeReduction = 1, totBestMoveChanges = 0;
     int    iterIdx = 0;
 
+    effectHistory.age();
+
     // Allocate stack with extra size to allow access from (ss - 7) to (ss + 2):
     // (ss - 7) is needed for update_continuation_histories(ss - 1) which accesses (ss - 6),
     // (ss + 2) is needed for initialization of cutOffCnt.
@@ -738,6 +740,8 @@ void Search::Worker::do_move(
     prefetch(&(*(&ss - 3)->continuationCorrectionHistory)[pc][to]);
     prefetch(&(*(&ss - 5)->continuationCorrectionHistory)[pc][to]);
 
+    ss.effectValue = 0;
+
     if (capture)
         ss.captureEntry = &capture_entry(captureHistory, pos, move, pos.threats_by(ALL_PIECES));
 
@@ -752,6 +756,7 @@ void Search::Worker::do_move(
 }
 
 void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
+    ss->effectValue = 0;
     pos.do_null_move();
     ss->currentMove                   = Move::null();
     ss->continuationHistory           = &continuationHistory[0][0][NO_PIECE][0];
@@ -784,6 +789,8 @@ void Search::Worker::clear() {
                         h.fill(-553);
 
     ttMoveHistory = -40;
+
+    effectHistory.clear();
 
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
@@ -909,7 +916,14 @@ Value Search::Worker::search(
     {
         // Never assume anything about values stored in TT
         unadjustedStaticEval = ttHit && is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
-        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval       = ss->effectEval =
+          to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+
+        // Correct by a fifth of the effect history value of the previous move
+        ss->staticEval =
+          std::clamp(ss->staticEval - (ss - 1)->effectValue / (5 * EffectHistory::Scale),
+                     VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
+
         // ttValue can be used as a better position evaluation
         eval =
           ttHit && supports_eval_adjustment(ttData, ss->staticEval) ? ttData.value : ss->staticEval;
@@ -1188,6 +1202,13 @@ moves_loop:  // When in check, search starts here
 
     int moveCount = 0;
 
+    // Effect history learns from the failed quiet move with the best child static
+    // evaluation and a later quiet move that produces a cutoff.
+    const bool            effectNode       = !PvNode && !ss->inCheck && !excludedMove;
+    Value                 effectLoserEval  = -VALUE_INFINITE;
+    int                   effectLoserCount = 0;
+    EffectHistory::Change effectLoser[EffectHistory::MaxChanges];
+
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none())
@@ -1377,6 +1398,13 @@ moves_loop:  // When in check, search starts here
         // Step 17. Make the move
         do_move(pos, move, givesCheck, capture, *ss);
 
+        const bool effectMove = move.type_of() == NORMAL && !capture && !givesCheck;
+        if (effectMove)
+        {
+            (ss + 1)->effectEval = VALUE_NONE;
+            ss->effectValue = effectHistory.value(accumulatorStack.latest().dirtyThreats.list, us);
+        }
+
         // Add extension to new depth
         newDepth += extension;
 
@@ -1438,6 +1466,9 @@ moves_loop:  // When in check, search starts here
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
+            // Adjust the reduction by the effect history of the move's attack changes
+            r -= std::clamp(16 * (ss->effectValue / EffectHistory::Scale), -1024, 1024);
+
             // In general we want to cap the LMR depth search at newDepth, but when
             // reduction is negative, we allow this move a limited search extension
             // beyond the first move depth. To avoid search explosion, extensions
@@ -1498,6 +1529,27 @@ moves_loop:  // When in check, search starts here
                 newDepth = std::max(newDepth, 1);
 
             value = -search<PV>(pos, ss + 1, -beta, -alpha, newDepth, false);
+        }
+
+        // Remember the best failed quiet move by child static evaluation, and train
+        // effect history when a later quiet move produces a cutoff
+        if (effectNode && effectMove && !threads.stop && is_valid((ss + 1)->effectEval)
+            && !is_decisive(value))
+        {
+            const Value childEval = -(ss + 1)->effectEval;
+            const auto& changes   = accumulatorStack.latest().dirtyThreats.list;
+
+            if (value <= alpha && childEval > effectLoserEval)
+            {
+                effectLoserEval  = childEval;
+                effectLoserCount = 0;
+                for (const DirtyThreat dt : changes)
+                    if (EffectHistory::counted(dt))
+                        effectLoser[effectLoserCount++] = EffectHistory::encode(dt);
+            }
+            else if (value >= beta && effectLoserEval != -VALUE_INFINITE)
+                effectHistory.train(changes, effectLoser, effectLoserCount, us, childEval,
+                                    effectLoserEval);
         }
 
         // Step 21. Undo move
@@ -1743,7 +1795,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         // Never assume anything about values stored in TT
         unadjustedStaticEval = ttHit && is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
-        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval       = ss->effectEval =
+          to_corrected_static_eval(unadjustedStaticEval, correctionValue);
 
         // ttValue can be used as a better position evaluation
         bestValue =

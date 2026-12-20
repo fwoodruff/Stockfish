@@ -131,6 +131,8 @@ struct Stack {
     int                       cutoffCnt;
     int                       reduction;
     int                       priorNMPFailHigh;
+    Value                     effectEval;
+    int                       effectValue;
 };
 
 
@@ -342,6 +344,7 @@ class Worker {
     ContinuationCorrectionHistory continuationCorrectionHistory;
 
     TTMoveHistory    ttMoveHistory;
+    EffectHistory    effectHistory;
     SharedHistories& sharedHistory;
     ContinuationHistory (&continuationHistory)[2][2];
 
