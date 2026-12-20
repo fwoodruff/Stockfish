@@ -435,7 +435,9 @@ ExtMove* MovePicker::generate_and_score() {
       Type == CAPTURES && ml.size() ? pos.threats_by(ALL_PIECES) : 0;
 
     const auto* mainHist = Type != CAPTURES ? &(*mainHistory)[us] : nullptr;
-    const auto* pawnHist = Type == QUIETS ? &sharedHistory->pawn_entry(pos) : nullptr;
+    const auto* pawnHist = Type == QUIETS || (Type == CAPTURES && first_stage == GOOD_CAPTURE)
+                           ? &sharedHistory->pawn_entry(pos)
+                           : nullptr;
     const auto* ch0      = Type != CAPTURES ? continuationHistory[0] : nullptr;
     const auto* ch1      = Type == QUIETS ? continuationHistory[1] : nullptr;
     const auto* ch2      = Type == QUIETS ? continuationHistory[2] : nullptr;
@@ -457,8 +459,15 @@ ExtMove* MovePicker::generate_and_score() {
         const Piece     capturedPiece = pos.piece_on(to);
 
         if constexpr (Type == CAPTURES)
+        {
             m.value =
               capture_entry(*captureHistory, pos, move, threats) + 7 * PieceValue[capturedPiece];
+
+            // In the main search, pawn captures also use the pawn history entries
+            // for their destination, which no quiet move can reach
+            if (pawnHist && type_of(capturedPiece) == PAWN)
+                m.value += ((*pawnHist)[pc][to] + 1292) / 2;
+        }
 
         else if constexpr (Type == QUIETS)
         {
