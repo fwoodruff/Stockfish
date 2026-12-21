@@ -522,6 +522,10 @@ ExtMove* MovePicker::generate_and_score() {
             if (lph)
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
 
+            // bonus for having dealt with the opponent's known threat before
+            if (threatResponse)
+                value += 2 * std::max(int((*threatResponse)[pc][to]), 0);
+
             // bonus for checks
             if ((pos.check_squares(pt) & to) && pos.see_ge(m, -75))
                 value += 16384;

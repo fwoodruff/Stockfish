@@ -810,6 +810,7 @@ void Search::Worker::undo_null_move(Position& pos) { pos.undo_null_move(); }
 void Search::Worker::clear() {
     mainHistory.fill(-5);
     captureHistory.fill(-731);
+    prophylaxisHistory.fill(0);
 
     // Each thread clears its part of the dynamically-sized shared histories.
     // The constant-size continuation history is initialized by thread 0 of each NUMA node.
@@ -842,6 +843,11 @@ Value Search::Worker::search(
     constexpr bool rootNode = nodeType == Root;
     const bool     allNode  = !(PvNode || cutNode);
 
+    // Report to the parent the move that produced a beta cutoff, and whether the
+    // parent's threat was searched and failed to produce one
+    ss->cutoffMove   = Move::none();
+    ss->threatFailed = false;
+
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
         return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
@@ -864,7 +870,7 @@ Value Search::Worker::search(
 
     PVMoves pv;
 
-    Move  move, bestMove;
+    Move  move, bestMove, threat = Move::none();
     Depth extension, newDepth;
     Value bestValue, value, eval, maxValue, probCutBeta;
     bool  improving, opponentWorsening;
@@ -1125,6 +1131,10 @@ Value Search::Worker::search(
 
         undo_null_move(pos);
 
+        // The opponent's move that refuted the null move is a threat
+        if (nullValue < beta)
+            threat = (ss + 1)->cutoffMove;
+
         // Do not return unproven mate or TB scores
         if (nullValue >= beta && !is_win(nullValue))
         {
@@ -1142,6 +1152,9 @@ Value Search::Worker::search(
             nmpMinPly = ss->ply + 3 * (depth - R) / 4;
 
             Value v = search<NonPV>(pos, ss, beta - 1, beta, depth - R, false);
+
+            ss->cutoffMove   = Move::none();
+            ss->threatFailed = false;
 
             nmpMinPly = 0;
 
@@ -1223,6 +1236,9 @@ moves_loop:  // When in check, search starts here
 
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                   &sharedHistory, ss->ply);
+
+    if (threat)
+        mp.set_threat(&prophylaxisHistory[threat.to_sq()]);
 
     value = bestValue;
 
@@ -1363,6 +1379,8 @@ moves_loop:  // When in check, search starts here
             ss->excludedMove = move;
             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
             ss->excludedMove = Move::none();
+            ss->cutoffMove   = Move::none();
+            ss->threatFailed = false;
 
             if (value < singularBeta)
             {
@@ -1416,6 +1434,7 @@ moves_loop:  // When in check, search starts here
 
         // Step 17. Make the move
         do_move(pos, move, givesCheck, capture, *ss);
+        (ss + 1)->threat = threat;
 
         // Add extension to new depth
         newDepth += extension;
@@ -1552,6 +1571,35 @@ moves_loop:  // When in check, search starts here
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
 
+        if (move == ss->threat && value < beta)
+            ss->threatFailed = true;
+
+        // Learn how quiet moves deal with the threat: reward a move after which the
+        // threat was searched and failed but which did not cut itself (a cutting move
+        // is already rewarded by the other histories), and penalise a move that the
+        // threat refuted
+        if (threat && !capture && !givesCheck)
+        {
+            int bonus = std::min(133 * depth - 85, 1379);
+
+            if ((ss + 1)->threatFailed)
+            {
+                if (value < beta)
+                    prophylaxisHistory[threat.to_sq()][movedPiece][move.to_sq()] << bonus;
+            }
+            else if (value <= alpha && (ss + 1)->cutoffMove == threat)
+                prophylaxisHistory[threat.to_sq()][movedPiece][move.to_sq()] << -bonus;
+        }
+
+        // The reply that refuted this move becomes the threat, unless the current
+        // threat still stands or the reply only punishes the moved piece
+        if (value <= alpha && (ss + 1)->cutoffMove && (!threat || (ss + 1)->threatFailed)
+            && (ss + 1)->cutoffMove.to_sq() != move.to_sq())
+        {
+            threat = (ss + 1)->cutoffMove;
+            mp.set_threat(&prophylaxisHistory[threat.to_sq()]);
+        }
+
         if (rootNode)
         {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
@@ -1608,6 +1656,7 @@ moves_loop:  // When in check, search starts here
                 {
                     // (*Scaler) Infrequent and small updates scale well
                     ss->cutoffCnt += (extension < 2) || PvNode;
+                    ss->cutoffMove = move;
                     break;  // Fail high
                 }
             }
@@ -1720,6 +1769,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     static_assert(nodeType != Root);
     constexpr bool PvNode = nodeType == PV;
+
+    ss->cutoffMove   = Move::none();
+    ss->threatFailed = false;
 
     assert(-VALUE_INFINITE <= alpha && alpha < beta && beta <= VALUE_INFINITE);
     assert(PvNode || (alpha == beta - 1));
@@ -1874,6 +1926,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
 
+        if (move == ss->threat && value < beta)
+            ss->threatFailed = true;
+
         // Step 8. Check for a new best move
         if (value > bestValue)
         {
@@ -1890,7 +1945,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 if (value < beta)  // Update alpha here!
                     alpha = value;
                 else
+                {
+                    ss->cutoffMove = move;
                     break;  // Fail high
+                }
             }
         }
     }

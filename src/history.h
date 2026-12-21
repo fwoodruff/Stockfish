@@ -184,6 +184,13 @@ using ContinuationCorrectionHistory = MultiArray<PieceToCorrectionHistory, PIECE
 
 using TTMoveHistory = StatsEntry<i16, 8192>;
 
+// ProphylaxisHistory records how well quiet moves deal with an opponent's threat,
+// indexed by the threat's destination square and the quiet move's piece and
+// destination. A move is rewarded when the threat is tried after it and fails,
+// and penalised when the threat refutes it.
+using ThreatResponseHistory = Stats<i16, 8192, PIECE_NB, SQUARE_NB>;
+using ProphylaxisHistory    = Stats<i16, 8192, SQUARE_NB, PIECE_NB, SQUARE_NB>;
+
 struct ContinuationHistoryBlock {
     ContinuationHistory table[2][2];
 };
