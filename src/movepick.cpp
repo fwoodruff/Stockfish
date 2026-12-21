@@ -460,6 +460,8 @@ ExtMove* MovePicker::generate_and_score() {
     const Color us = pos.side_to_move();
 
     [[maybe_unused]] Bitboard threatByLesser[KING + 1];
+    [[maybe_unused]] Bitboard threatByEqual[KING + 1]    = {};
+    [[maybe_unused]] int      liquidationPrice[KING + 1] = {};
     if constexpr (Type == QUIETS)
     {
         threatByLesser[PAWN]   = 0;
@@ -468,6 +470,14 @@ ExtMove* MovePicker::generate_and_score() {
           pos.threats_by(KNIGHT) | pos.threats_by(BISHOP) | threatByLesser[KNIGHT];
         threatByLesser[QUEEN] = pos.threats_by(ROOK) | threatByLesser[ROOK];
         threatByLesser[KING]  = 0;
+
+        if (liquidation)
+            for (PieceType pt : {KNIGHT, BISHOP, ROOK, QUEEN})
+            {
+                int price            = ((*liquidation)[WHITE][pt] + (*liquidation)[BLACK][pt]) / 2;
+                liquidationPrice[pt] = us == WHITE ? price : -price;
+                threatByEqual[pt]    = pos.threats_by(pt);
+            }
     }
 
     const MoveList<Type> ml(pos);  // move generation
@@ -521,6 +531,11 @@ ExtMove* MovePicker::generate_and_score() {
 
             if (lph)
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
+
+            // bonus for offering exchanges that have recently paid off, and for
+            // declining those that have not (mutual attack with an equal enemy piece)
+            const int contact = bool(threatByEqual[pt] & to) - bool(threatByEqual[pt] & from);
+            value += liquidationPrice[pt] * (contact > 0 ? 128 : contact < 0 ? -64 : 0);
 
             // bonus for checks
             if ((pos.check_squares(pt) & to) && pos.see_ge(m, -75))

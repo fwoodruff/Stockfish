@@ -462,6 +462,10 @@ bool Search::Worker::iterative_deepening() {
 
     lowPlyHistory.fill(105);
 
+    for (auto& byColor : liquidation)
+        for (int& price : byColor)
+            price /= 2;
+
     for (Color c : {WHITE, BLACK})
         for (int i = 0; i < UINT_16_HISTORY_SIZE; i++)
             mainHistory[c][i] = mainHistory[c][i] * 720 / 1024;
@@ -825,6 +829,8 @@ void Search::Worker::clear() {
 
     ttMoveHistory = -40;
 
+    liquidation = {};
+
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
             h.fill(5);
@@ -873,8 +879,9 @@ Value Search::Worker::search(
     SearchedList quietsSearched;
 
     // Step 1. Initialize node
-    ss->inCheck   = pos.checkers();
-    ss->moveCount = 0;
+    ss->inCheck      = pos.checkers();
+    ss->moveCount    = 0;
+    ss->capturedType = type_of(pos.captured_piece());
     ss->followPV =
       rootNode
       || ((ss - 1)->followPV && static_cast<usize>(ss->ply - 1) < lastIterationIdxPV.size()
@@ -958,6 +965,21 @@ Value Search::Worker::search(
         if (!ttHit)
             ttWriter.write(posKey, VALUE_NONE, ss->ttPv, BOUND_NONE, DEPTH_UNSEARCHED, Move::none(),
                            unadjustedStaticEval, tt.generation());
+
+        // Learn how a like-for-like exchange of non-pawn pieces, initiated by us
+        // two plies ago, changed the corrected static evaluation
+        const Move firstCapture = (ss - 2)->currentMove, recapture = (ss - 1)->currentMove;
+        if (ss->capturedType >= KNIGHT && ss->capturedType <= QUEEN
+            && (ss - 1)->capturedType == ss->capturedType && firstCapture.is_ok()
+            && recapture.is_ok() && firstCapture.type_of() == NORMAL
+            && recapture.type_of() == NORMAL && firstCapture.to_sq() == recapture.to_sq()
+            && !(ss - 2)->inCheck && is_valid((ss - 2)->staticEval))
+        {
+            int  delta       = ss->staticEval - (ss - 2)->staticEval;
+            int  observation = std::clamp(us == WHITE ? delta : -delta, -192, 192);
+            int& price       = liquidation[us][ss->capturedType];
+            price += (observation - price) / 8;
+        }
     }
 
     // Set up the improving flag, which is true if current static evaluation is
@@ -1223,6 +1245,7 @@ moves_loop:  // When in check, search starts here
 
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                   &sharedHistory, ss->ply);
+    mp.set_liquidation(&liquidation);
 
     value = bestValue;
 

@@ -131,6 +131,7 @@ struct Stack {
     int                       cutoffCnt;
     int                       reduction;
     int                       priorNMPFailHigh;
+    PieceType                 capturedType;
 };
 
 
@@ -342,6 +343,7 @@ class Worker {
 
     CapturePieceToHistory         captureHistory;
     ContinuationCorrectionHistory continuationCorrectionHistory;
+    LiquidationHistory            liquidation;
 
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;

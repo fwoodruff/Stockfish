@@ -150,6 +150,11 @@ using PieceToHistory = AtomicStats<i16, 30000, PIECE_NB, SQUARE_NB>;
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, PIECE_NB, SQUARE_NB>;
 
+// LiquidationHistory estimates, per initiating colour and piece type, how
+// like-for-like exchanges recently changed the corrected static evaluation
+// (from White's point of view).
+using LiquidationHistory = std::array<std::array<int, PIECE_TYPE_NB>, COLOR_NB>;
+
 // PawnHistory is addressed by the pawn structure and a move's [piece][to]
 using PawnHistory = DynStats<AtomicStats<i16, 8192, PIECE_NB, SQUARE_NB>, PAWN_HISTORY_BASE_SIZE>;
 
