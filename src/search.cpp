@@ -842,6 +842,11 @@ Value Search::Worker::search(
     constexpr bool rootNode = nodeType == Root;
     const bool     allNode  = !(PvNode || cutNode);
 
+    // Set only when a searched move produces a beta cutoff, or when the parent's
+    // incumbent refutation is searched and fails to produce one
+    ss->cutoffMove      = Move::none();
+    ss->incumbentFailed = false;
+
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
         return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
@@ -1244,6 +1249,11 @@ moves_loop:  // When in check, search starts here
 
     int moveCount = 0;
 
+    // The opponent's cutoff reply to the last move that failed low, and the
+    // reply if the last two such moves were refuted by the same move
+    Move lastRefutation = Move::none(), commonRefutation = Move::none();
+    bool lastProfitable = false, bothProfitable = false;
+
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none())
@@ -1378,7 +1388,9 @@ moves_loop:  // When in check, search starts here
 
             ss->excludedMove = move;
             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
-            ss->excludedMove = Move::none();
+            ss->excludedMove    = Move::none();
+            ss->cutoffMove      = Move::none();
+            ss->incumbentFailed = false;
 
             if (value < singularBeta)
             {
@@ -1432,6 +1444,7 @@ moves_loop:  // When in check, search starts here
 
         // Step 17. Make the move
         do_move(pos, move, givesCheck, capture, *ss);
+        (ss + 1)->incumbent = commonRefutation;
 
         // Add extension to new depth
         newDepth += extension;
@@ -1494,6 +1507,18 @@ moves_loop:  // When in check, search starts here
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
+            // Reduce late quiet moves more when the common refutation still works
+            // after them, and less when they defuse it (moving its target away
+            // always counts as defusing it)
+            if (commonRefutation && !capture && !givesCheck)
+            {
+                int threshold = bothProfitable ? 1 : 0;
+                r += move.from_sq() != commonRefutation.to_sq() && pos.legal(commonRefutation)
+                      && pos.see_ge(commonRefutation, threshold)
+                     ? 640
+                     : -1024;
+            }
+
             // In general we want to cap the LMR depth search at newDepth, but when
             // reduction is negative, we allow this move a limited search extension
             // beyond the first move depth. To avoid search explosion, extensions
@@ -1556,6 +1581,10 @@ moves_loop:  // When in check, search starts here
             value = -search<PV>(pos, ss + 1, -beta, -alpha, newDepth, false);
         }
 
+        // Whether the opponent's cutoff reply to a failed move wins material
+        const bool refutationProfitable =
+          value <= alpha && (ss + 1)->cutoffMove && pos.see_ge((ss + 1)->cutoffMove, 1);
+
         // Step 21. Undo move
         undo_move(pos, move);
 
@@ -1567,6 +1596,30 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        // Report whether the parent's incumbent refutation failed to cut
+        if (move == ss->incumbent && value < beta)
+            ss->incumbentFailed = true;
+
+        // Track the opponent's cutoff replies to moves that failed low. A common
+        // refutation is kept until it is searched and fails to cut, or until the
+        // same different reply refutes two siblings in a row.
+        if (value <= alpha && (ss + 1)->cutoffMove)
+        {
+            const Move reply = (ss + 1)->cutoffMove;
+            if (reply == lastRefutation)
+            {
+                commonRefutation = reply;
+                bothProfitable   = lastProfitable && refutationProfitable;
+            }
+            else if ((ss + 1)->incumbentFailed)
+                commonRefutation = Move::none();
+
+            lastRefutation = reply;
+            lastProfitable = refutationProfitable;
+        }
+        else if ((ss + 1)->incumbentFailed)
+            commonRefutation = Move::none();
 
         if (rootNode)
         {
@@ -1624,6 +1677,7 @@ moves_loop:  // When in check, search starts here
                 {
                     // (*Scaler) Infrequent and small updates scale well
                     ss->cutoffCnt += (extension < 2) || PvNode;
+                    ss->cutoffMove = move;
                     break;  // Fail high
                 }
             }
@@ -1736,6 +1790,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     static_assert(nodeType != Root);
     constexpr bool PvNode = nodeType == PV;
+
+    ss->cutoffMove      = Move::none();
+    ss->incumbentFailed = false;
 
     assert(-VALUE_INFINITE <= alpha && alpha < beta && beta <= VALUE_INFINITE);
     assert(PvNode || (alpha == beta - 1));
@@ -1890,6 +1947,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
 
+        if (move == ss->incumbent && value < beta)
+            ss->incumbentFailed = true;
+
         // Step 8. Check for a new best move
         if (value > bestValue)
         {
@@ -1906,7 +1966,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 if (value < beta)  // Update alpha here!
                     alpha = value;
                 else
+                {
+                    ss->cutoffMove = move;
                     break;  // Fail high
+                }
             }
         }
     }
