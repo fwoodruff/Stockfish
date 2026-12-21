@@ -522,6 +522,11 @@ ExtMove* MovePicker::generate_and_score() {
             if (lph)
                 value += 8 * (*lph)[m.raw()] / (1 + ply);
 
+            // bonus for moving onto or off squares the opponent's recent
+            // cutoff moves travelled through
+            if (rightOfWay && m.type_of() == NORMAL)
+                value += 2048 * (rightOfWay->on_road(~us, from) + rightOfWay->on_road(~us, to));
+
             // bonus for checks
             if ((pos.check_squares(pt) & to) && pos.see_ge(m, -75))
                 value += 16384;

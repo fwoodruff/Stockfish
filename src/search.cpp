@@ -33,6 +33,7 @@
 #include <string>
 #include <utility>
 
+#include "attacks.h"
 #include "bitboard.h"
 #include "evaluate.h"
 #include "history.h"
@@ -825,6 +826,8 @@ void Search::Worker::clear() {
 
     ttMoveHistory = -40;
 
+    rightOfWay.clear();
+
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
             h.fill(5);
@@ -1223,6 +1226,7 @@ moves_loop:  // When in check, search starts here
 
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
                   &sharedHistory, ss->ply);
+    mp.set_right_of_way(&rightOfWay);
 
     value = bestValue;
 
@@ -1606,6 +1610,13 @@ moves_loop:  // When in check, search starts here
                 }
                 else
                 {
+                    // Record the empty squares a sliding cutoff move travelled through
+                    const PieceType pt = type_of(movedPiece);
+                    rightOfWay.insert(us, pt >= BISHOP && pt <= QUEEN
+                                            ? Attacks::between_bb(move.from_sq(), move.to_sq())
+                                                & ~square_bb(move.to_sq())
+                                            : 0);
+
                     // (*Scaler) Infrequent and small updates scale well
                     ss->cutoffCnt += (extension < 2) || PvNode;
                     break;  // Fail high

@@ -150,6 +150,31 @@ using PieceToHistory = AtomicStats<i16, 30000, PIECE_NB, SQUARE_NB>;
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, PIECE_NB, SQUARE_NB>;
 
+// RightOfWay is a rolling ledger of the empty squares that each side's sliders
+// travelled through in its most recent beta cutoffs. traffic counts, per square,
+// how many of the outstanding roads pass through it.
+struct RightOfWay {
+    static constexpr int Size = 32;
+
+    void clear() { *this = RightOfWay(); }
+
+    void insert(Color c, Bitboard road) {
+        for (Bitboard b = roads[c][head[c]]; b;)
+            traffic[c][pop_lsb(b)]--;
+        for (Bitboard b = road; b;)
+            traffic[c][pop_lsb(b)]++;
+        roads[c][head[c]] = road;
+        head[c]           = (head[c] + 1) % Size;
+    }
+
+    bool on_road(Color c, Square s) const { return traffic[c][s]; }
+
+   private:
+    Bitboard     roads[COLOR_NB][Size]        = {};
+    std::uint8_t traffic[COLOR_NB][SQUARE_NB] = {};
+    int          head[COLOR_NB]               = {};
+};
+
 // PawnHistory is addressed by the pawn structure and a move's [piece][to]
 using PawnHistory = DynStats<AtomicStats<i16, 8192, PIECE_NB, SQUARE_NB>, PAWN_HISTORY_BASE_SIZE>;
 

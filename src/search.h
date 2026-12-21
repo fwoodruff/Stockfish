@@ -342,6 +342,7 @@ class Worker {
 
     CapturePieceToHistory         captureHistory;
     ContinuationCorrectionHistory continuationCorrectionHistory;
+    RightOfWay                    rightOfWay;
 
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;
