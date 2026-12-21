@@ -53,6 +53,7 @@ class MovePicker {
     MovePicker(const Position&, Move, int, const CapturePieceToHistory*);
     Move next_move();
     void skip_quiet_moves();
+    void set_threat(const ThreatResponseHistory* trh) { threatResponse = trh; }
 
    private:
     template<typename Pred>
@@ -66,6 +67,7 @@ class MovePicker {
     const CapturePieceToHistory* captureHistory;
     const PieceToHistory**       continuationHistory;
     const SharedHistories*       sharedHistory;
+    const ThreatResponseHistory* threatResponse = nullptr;
     Move                         ttMove;
     ExtMove *                    cur, *endCur, *endBadCaptures, *endBadMoves;
     Stages                       stage;

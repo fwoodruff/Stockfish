@@ -121,6 +121,9 @@ struct Stack {
     int                       ply;
     Move                      currentMove;
     Move                      excludedMove;
+    Move                      cutoffMove;
+    Move                      threat;
+    bool                      threatFailed;
     Value                     staticEval;
     int                       statScore;
     int                       moveCount;
@@ -342,6 +345,7 @@ class Worker {
 
     CapturePieceToHistory         captureHistory;
     ContinuationCorrectionHistory continuationCorrectionHistory;
+    ProphylaxisHistory            prophylaxisHistory;
 
     TTMoveHistory    ttMoveHistory;
     SharedHistories& sharedHistory;
