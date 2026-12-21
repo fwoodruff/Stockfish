@@ -121,6 +121,8 @@ struct Stack {
     int                       ply;
     Move                      currentMove;
     Move                      excludedMove;
+    Move                      cutoffMove;
+    Move                      singularRefutation;
     Value                     staticEval;
     int                       statScore;
     int                       moveCount;

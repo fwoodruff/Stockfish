@@ -842,6 +842,10 @@ Value Search::Worker::search(
     constexpr bool rootNode = nodeType == Root;
     const bool     allNode  = !(PvNode || cutNode);
 
+    // The move that produced a beta cutoff, or else the TT move: the move this
+    // side would answer with
+    ss->cutoffMove = Move::none();
+
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
         return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
@@ -934,6 +938,7 @@ Value Search::Worker::search(
 
     ss->ttHit            = ttHit;
     ttData.move          = rootNode ? rootMoves[pvIdx].pv[0] : ttData.move;
+    ss->cutoffMove       = ttData.move;
     ttData.value         = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
     ss->ttPv             = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
     const bool ttCapture = ttData.move && pos.capture_stage(ttData.move);
@@ -1244,6 +1249,11 @@ moves_loop:  // When in check, search starts here
 
     int moveCount = 0;
 
+    // In an excluded move search, the opponent's cutoff reply to the last move
+    // that failed low, and the reply if the last two such moves were refuted by
+    // the same move
+    Move lastRefutation = Move::none(), commonRefutation = Move::none();
+
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none())
@@ -1271,6 +1281,9 @@ moves_loop:  // When in check, search starts here
         const bool  capture    = pos.capture_stage(move);
         const bool  givesCheck = pos.gives_check(move);
         const Piece movedPiece = pos.moved_piece(move);
+
+        // The opponent move that refuted the alternatives to a singular move
+        Move singularRefutation = Move::none();
 
         // Calculate new depth for this move
         newDepth = depth - 1;
@@ -1376,12 +1389,16 @@ moves_loop:  // When in check, search starts here
               ttData.value - (947 * depth + 970 * (ss->ttPv && !PvNode) * depth) / 1024;
             Depth singularDepth = newDepth / 2;
 
-            ss->excludedMove = move;
+            ss->excludedMove       = move;
+            ss->singularRefutation = Move::none();
             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
             ss->excludedMove = Move::none();
+            ss->cutoffMove   = Move::none();
 
             if (value < singularBeta)
             {
+                singularRefutation = ss->singularRefutation;
+
                 int corrValAdj   = std::abs(correctionValue) / 201447;
                 int doubleMargin = -2 + 191 * PvNode - 161 * !ttCapture - corrValAdj
                                  - 383 * ttMoveHistory / 32768 - (ss->ply > rootDepth) * 37;
@@ -1432,6 +1449,13 @@ moves_loop:  // When in check, search starts here
 
         // Step 17. Make the move
         do_move(pos, move, givesCheck, capture, *ss);
+
+        // Extend a singular move further when it neutralises the common refutation
+        // of the alternatives (moving its target away always neutralises it)
+        if (singularRefutation && !givesCheck && extension < 3
+            && (move.from_sq() == singularRefutation.to_sq() || !pos.legal(singularRefutation)
+                || !pos.see_ge(singularRefutation, 0)))
+            extension++;
 
         // Add extension to new depth
         newDepth += extension;
@@ -1568,6 +1592,14 @@ moves_loop:  // When in check, search starts here
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
 
+        // Track the opponent's replies to alternatives that failed low
+        if (excludedMove && value <= alpha && (ss + 1)->cutoffMove)
+        {
+            commonRefutation =
+              (ss + 1)->cutoffMove == lastRefutation ? lastRefutation : Move::none();
+            lastRefutation = (ss + 1)->cutoffMove;
+        }
+
         if (rootNode)
         {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
@@ -1624,6 +1656,7 @@ moves_loop:  // When in check, search starts here
                 {
                     // (*Scaler) Infrequent and small updates scale well
                     ss->cutoffCnt += (extension < 2) || PvNode;
+                    ss->cutoffMove = move;
                     break;  // Fail high
                 }
             }
@@ -1634,6 +1667,10 @@ moves_loop:  // When in check, search starts here
         if (move != bestMove && moveCount <= SEARCHEDLIST_CAPACITY)
             (capture ? capturesSearched : quietsSearched).push_back(move);
     }
+
+    // Report the common refutation of the alternatives to the singular search
+    if (excludedMove)
+        ss->singularRefutation = commonRefutation;
 
     // Step 23. Check for mate and stalemate, otherwise update best move and history stats
 
@@ -1737,6 +1774,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     static_assert(nodeType != Root);
     constexpr bool PvNode = nodeType == PV;
 
+    ss->cutoffMove = Move::none();
+
     assert(-VALUE_INFINITE <= alpha && alpha < beta && beta <= VALUE_INFINITE);
     assert(PvNode || (alpha == beta - 1));
 
@@ -1781,8 +1820,9 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
 
-    ss->ttHit    = ttHit;
-    ttData.value = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
+    ss->ttHit      = ttHit;
+    ss->cutoffMove = ttData.move;
+    ttData.value   = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
 
     // At non-PV nodes we check for an early TT cutoff
     if (!PvNode && ttData.depth >= DEPTH_QS && is_valid(ttData.value)
@@ -1906,7 +1946,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 if (value < beta)  // Update alpha here!
                     alpha = value;
                 else
+                {
+                    ss->cutoffMove = move;
                     break;  // Fail high
+                }
             }
         }
     }
