@@ -973,8 +973,15 @@ Value Search::Worker::search(
     improving                = ss->staticEval > (ss - 2)->staticEval;
     opponentWorsening        = staticEvalDiff > 0;
 
+    // The static eval gain of the prior move, less any amount by which the TT value
+    // says our position is better than its static eval. A TT value can only lower it.
+    Value refundGain = -staticEvalDiff;
+
+    if (priorReduction >= 1 && !ss->inCheck && !(ss - 1)->inCheck && !is_decisive(eval))
+        refundGain -= std::max(0, eval - ss->staticEval);
+
     // Hindsight adjustment of reductions based on static evaluation difference
-    if (priorReduction >= 3 && !opponentWorsening)
+    if (priorReduction >= 3 && refundGain >= 0)
         depth++;
     if (priorReduction >= 2 && depth >= 2 && staticEvalDiff > 166)
         depth--;
@@ -983,7 +990,7 @@ Value Search::Worker::search(
     // sibling before it gets one ply back.
     if (priorReduction >= 1 && !ss->inCheck && !(ss - 1)->inCheck && !(ss - 1)->excludedMove)
     {
-        const Value gain = -staticEvalDiff;
+        const Value gain = refundGain;
 
         if (!is_valid((ss - 1)->evalRecord))
             (ss - 1)->evalRecord = gain;
