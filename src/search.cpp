@@ -1243,6 +1243,9 @@ moves_loop:  // When in check, search starts here
 
     int moveCount = 0;
 
+    // Number of moves to each square that have failed low at this node
+    std::array<u8, SQUARE_NB> failedTo{};
+
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none())
@@ -1478,6 +1481,10 @@ moves_loop:  // When in check, search starts here
             // Decrease/increase reduction for moves with a good/bad history
             r -= ss->statScore * 429 / 4096;
 
+            // Increase reduction for a quiet move to a square that has already failed other pieces
+            if (!capture)
+                r += 512 * failedTo[move.to_sq()] * failedTo[move.to_sq()];
+
             if (!capture && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
 
@@ -1566,6 +1573,9 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        if (value <= alpha)
+            ++failedTo[move.to_sq()];
 
         if (rootNode)
         {
