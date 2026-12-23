@@ -1243,6 +1243,10 @@ moves_loop:  // When in check, search starts here
 
     int moveCount = 0;
 
+    // The failed quiet move with the best static evaluation after it
+    StatsEntry<i16, CORRECTION_HISTORY_LIMIT>* loserCorrection = nullptr;
+    Value                                      loserEval       = VALUE_NONE;
+
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none())
@@ -1429,6 +1433,9 @@ moves_loop:  // When in check, search starts here
 
         u64 nodeCount = rootNode ? u64(nodes) : 0;
 
+        // Cleared so that a child that returns early does not leave an old evaluation
+        (ss + 1)->staticEval = VALUE_NONE;
+
         // Step 17. Make the move
         do_move(pos, move, givesCheck, capture, *ss);
 
@@ -1566,6 +1573,33 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        // If a quiet move fails high after another one with a better static evaluation
+        // failed low, the two evaluations were in the wrong order. Most features of the
+        // two positions are shared, so correct only the entries of the moves themselves.
+        if (!PvNode && !excludedMove && !ss->inCheck && !capture && !givesCheck
+            && move.type_of() == NORMAL && (ss - 1)->currentMove.is_ok()
+            && is_valid((ss + 1)->staticEval))
+        {
+            auto& correction = (*(ss - 1)->continuationCorrectionHistory)[movedPiece][move.to_sq()];
+            const Value moveEval = -(ss + 1)->staticEval;
+
+            if (value <= alpha)
+            {
+                if (!loserCorrection || moveEval > loserEval)
+                {
+                    loserCorrection = &correction;
+                    loserEval       = moveEval;
+                }
+            }
+            else if (loserCorrection && loserCorrection != &correction && moveEval < loserEval)
+            {
+                const int bonus = std::min(loserEval - moveEval, CORRECTION_HISTORY_LIMIT / 4);
+
+                correction << -bonus;
+                *loserCorrection << bonus;
+            }
+        }
 
         if (rootNode)
         {
