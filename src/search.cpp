@@ -86,9 +86,6 @@ namespace {
 
 constexpr u64 NODES_LIMIT_OUTPUT = 10'000'000;
 
-constexpr int SEARCHEDLIST_CAPACITY = 32;
-using SearchedList                  = ValueList<Move, SEARCHEDLIST_CAPACITY>;
-
 // Reductions lookup table indexed by depth or move number.
 const std::array<int, MAX_MOVES> reductions = [] {
     std::array<int, MAX_MOVES> table{};
@@ -919,6 +916,7 @@ Value Search::Worker::search(
     (ss + 2)->cutoffCnt = 0;
     (ss + 1)->priorNMPFailHigh = 0;
     ss->evalRecord             = VALUE_NONE;
+    ss->failedQuiets           = nullptr;
 
     bestValue = -VALUE_INFINITE;
     maxValue  = VALUE_INFINITE;
@@ -1431,6 +1429,8 @@ moves_loop:  // When in check, search starts here
 
         // Step 17. Make the move
         do_move(pos, move, givesCheck, capture, *ss);
+        ss->failedQuiets = &quietsSearched;
+        ss->ttMove       = ttData.move;
 
         // Add extension to new depth
         newDepth += extension;
@@ -1477,6 +1477,13 @@ moves_loop:  // When in check, search starts here
 
             // Decrease/increase reduction for moves with a good/bad history
             r -= ss->statScore * 429 / 4096;
+
+            // Increase reduction for a quiet move that has already failed two plies ago,
+            // unless it was the TT move there
+            if (!capture && !ss->inCheck && (ss - 2)->failedQuiets && move != (ss - 2)->ttMove
+                && std::find((ss - 2)->failedQuiets->begin(), (ss - 2)->failedQuiets->end(), move)
+                     != (ss - 2)->failedQuiets->end())
+                r += 1024;
 
             if (!capture && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
@@ -1557,6 +1564,7 @@ moves_loop:  // When in check, search starts here
 
         // Step 21. Undo move
         undo_move(pos, move);
+        ss->failedQuiets = nullptr;
 
         assert(value > -VALUE_INFINITE && value < VALUE_INFINITE);
 
