@@ -1312,6 +1312,9 @@ moves_loop:  // When in check, search starts here
 
     int moveCount = 0;
 
+    // Number of moves to each square that have failed low at this node
+    std::array<u8, SQUARE_NB> failedTo{};
+
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none())
@@ -1594,6 +1597,9 @@ moves_loop:  // When in check, search starts here
 
                 // Decrease reduction for quiet moves that did well with this pawn structure
                 r -= divide<1024>(110 * (pawnHist - 750));
+
+                // Increase reduction for a move to a square that has already failed other pieces
+                r += 512 * failedTo[move.to_sq()] * failedTo[move.to_sq()];
             }
 
             // Decrease/increase reduction for moves with a good/bad history
@@ -1688,6 +1694,9 @@ moves_loop:  // When in check, search starts here
         // principal variation or transposition table.
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
+
+        if (value <= alpha)
+            ++failedTo[move.to_sq()];
 
         if (rootNode)
         {
