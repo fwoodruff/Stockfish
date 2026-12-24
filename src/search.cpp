@@ -137,11 +137,19 @@ bool supports_eval_adjustment(const TTData& ttData, Value staticEval) {
 void update_correction_history(const Position& pos,
                                Stack* const    ss,
                                Search::Worker& workerThread,
-                               const int       bonus) {
+                               int             bonus,
+                               const bool      exact = false) {
     const Move m = (ss - 1)->currentMove;
 
     constexpr int nonPawnWeight = 179;
     auto&         shared        = workerThread.sharedHistory;
+
+    // Learn mainly from exact scores, and let them teach the pawn structure
+    // both with and without queens.
+    if (exact)
+        shared.pawn_correction_entry(pos).pawn[!pos.pieces(QUEEN)] << bonus;
+    else
+        bonus /= 32;
 
     shared.pawn_correction_entry(pos).pawn[bool(pos.pieces(QUEEN))] << bonus;
     shared.minor_piece_correction_entry(pos).minor << bonus * 144 / 128;
@@ -1709,15 +1717,16 @@ moves_loop:  // When in check, search starts here
                        moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
                        unadjustedStaticEval, tt.generation());
 
-    // Adjust correction history if the best move is not a capture and
-    // the error direction matches whether we are above/below bounds.
+    // Adjust correction history if the best move is not a capture and the score
+    // is exact or the error direction matches whether we are above/below bounds.
+    const bool exact = PvNode && bestMove && bestValue < beta;
     if (!ss->inCheck && !(bestMove && pos.capture(bestMove))
-        && (bestValue > ss->staticEval) == bool(bestMove))
+        && (exact || (bestValue > ss->staticEval) == bool(bestMove)))
     {
         auto bonus =
           std::clamp(int(bestValue - ss->staticEval) * depth * (bestMove ? 12 : 19) / 128,
                      -CORRECTION_HISTORY_LIMIT / 4, CORRECTION_HISTORY_LIMIT / 4);
-        update_correction_history(pos, ss, *this, 1057 * bonus / 1024);
+        update_correction_history(pos, ss, *this, 1057 * bonus / 1024, exact);
     }
 
     // The search is now complete
