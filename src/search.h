@@ -132,6 +132,8 @@ struct Stack {
     int                       reduction;
     int                       priorNMPFailHigh;
     Value                     evalRecord;
+    Move                      bestTry;
+    Move                      recovery;
 };
 
 

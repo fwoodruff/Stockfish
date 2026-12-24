@@ -871,6 +871,7 @@ Value Search::Worker::search(
 
     SearchedList capturesSearched;
     SearchedList quietsSearched;
+    SearchedList recoveries;
 
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers();
@@ -1271,6 +1272,9 @@ moves_loop:  // When in check, search starts here
         const bool  givesCheck = pos.gives_check(move);
         const Piece movedPiece = pos.moved_piece(move);
 
+        // Count the refuted moves whose best recovery, two plies later, was this move
+        const int votes = capture ? 0 : int(std::count(recoveries.begin(), recoveries.end(), move));
+
         // Calculate new depth for this move
         newDepth = depth - 1;
 
@@ -1319,7 +1323,7 @@ moves_loop:  // When in check, search starts here
                     && !pos.see_ge(move, -margin))
                     continue;
             }
-            else if (!ss->followPV || !PvNode)
+            else if (!votes && (!ss->followPV || !PvNode))
             {
                 int history = (961 * (*contHist[0])[movedPiece][move.to_sq()]
                                + 923 * (*contHist[1])[movedPiece][move.to_sq()]
@@ -1429,6 +1433,8 @@ moves_loop:  // When in check, search starts here
 
         u64 nodeCount = rootNode ? u64(nodes) : 0;
 
+        (ss + 1)->bestTry = (ss + 1)->recovery = Move::none();
+
         // Step 17. Make the move
         do_move(pos, move, givesCheck, capture, *ss);
 
@@ -1480,6 +1486,9 @@ moves_loop:  // When in check, search starts here
 
             if (!capture && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
+
+            // We may have found this move two plies too late
+            r -= 1024 * votes;
 
             // Scale up reductions for expected ALL nodes
             if (allNode)
@@ -1567,6 +1576,10 @@ moves_loop:  // When in check, search starts here
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
 
+        // Remember our best try against the reply that refuted this move
+        if (value <= alpha && (ss + 1)->recovery && recoveries.size() < SEARCHEDLIST_CAPACITY)
+            recoveries.push_back((ss + 1)->recovery);
+
         if (rootNode)
         {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
@@ -1600,7 +1613,8 @@ moves_loop:  // When in check, search starts here
 
         if (value + inc > bestValue)
         {
-            bestValue = value;
+            bestValue   = value;
+            ss->bestTry = move;
 
             if (value + inc > alpha)
             {
@@ -1623,6 +1637,7 @@ moves_loop:  // When in check, search starts here
                 {
                     // (*Scaler) Infrequent and small updates scale well
                     ss->cutoffCnt += (extension < 2) || PvNode;
+                    ss->recovery = (ss + 1)->bestTry;
                     break;  // Fail high
                 }
             }
