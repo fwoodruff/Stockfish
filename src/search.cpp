@@ -1749,7 +1749,8 @@ moves_loop:  // When in check, search starts here
                        moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
                        unadjustedStaticEval, tt.generation());
 
-    if (!ss->inCheck && !excludedMove && !is_decisive(bestValue) && !is_decisive(beta))
+    if (!ss->inCheck && !excludedMove && beta != VALUE_INFINITE && !is_decisive(beta)
+        && !is_decisive(bestValue))
         update_cutoff_correction(pos, *this, ss->staticEval - beta, depth, cutNode,
                                  bestValue >= beta);
 
