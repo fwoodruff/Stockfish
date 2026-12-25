@@ -164,12 +164,26 @@ struct CorrectionBundle {
     StatsEntry<T, D, true> nonPawnWhite;
     StatsEntry<T, D, true> nonPawnBlack;
 
+    // Cutoff surprise, one entry per key, indexed by queen exists
+    StatsEntry<T, D, true> cutPawn[2];
+    StatsEntry<T, D, true> cutMinor[2];
+    StatsEntry<T, D, true> cutNonPawnWhite[2];
+    StatsEntry<T, D, true> cutNonPawnBlack[2];
+
     void fill(T val) {
         pawn[0]      = val;
         pawn[1]      = val;
         minor        = val;
         nonPawnWhite = val;
         nonPawnBlack = val;
+
+        for (int q : {0, 1})
+        {
+            cutPawn[q]         = 0;
+            cutMinor[q]        = 0;
+            cutNonPawnWhite[q] = 0;
+            cutNonPawnBlack[q] = 0;
+        }
     }
 };
 
@@ -183,6 +197,10 @@ using PieceToCorrectionHistory = Stats<i16, CORRECTION_HISTORY_LIMIT, PIECE_NB, 
 using ContinuationCorrectionHistory = MultiArray<PieceToCorrectionHistory, PIECE_NB, SQUARE_NB>;
 
 using TTMoveHistory = StatsEntry<i16, 8192>;
+
+// CutoffRate is how often searches fail high, addressed by side to move, expected
+// cut node, depth and the distance of the static evaluation from beta
+using CutoffRate = MultiArray<i16, COLOR_NB, 2, 5, 83>;
 
 struct ContinuationHistoryBlock {
     ContinuationHistory table[2][2];

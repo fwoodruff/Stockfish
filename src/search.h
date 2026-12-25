@@ -343,6 +343,7 @@ class Worker {
     ContinuationCorrectionHistory continuationCorrectionHistory;
 
     TTMoveHistory    ttMoveHistory;
+    CutoffRate       cutoffRate;
     SharedHistories& sharedHistory;
     ContinuationHistory (&continuationHistory)[2][2];
 

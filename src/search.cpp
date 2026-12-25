@@ -123,6 +123,19 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
 }
 
+// Correction from how much more or less often than expected similar positions fail
+// high. Kept apart from correction_value(), whose size also sets search margins.
+int cutoff_correction_value(const Worker& w, const Position& pos) {
+    const auto& shared = w.sharedHistory;
+    const bool  q      = pos.pieces(QUEEN);
+
+    return 7060 * shared.pawn_correction_entry(pos).cutPawn[q]
+         + 7060 * shared.minor_piece_correction_entry(pos).cutMinor[q]
+         + 3530
+             * (shared.nonpawn_correction_entry<WHITE>(pos).cutNonPawnWhite[q]
+                + shared.nonpawn_correction_entry<BLACK>(pos).cutNonPawnBlack[q]);
+}
+
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
 Value to_corrected_static_eval(const Value v, const int cv) {
@@ -156,6 +169,30 @@ void update_correction_history(const Position& pos,
         (*(ss - 4)->continuationCorrectionHistory)[pc][to] << bonus * 70 / 128;
         (*(ss - 6)->continuationCorrectionHistory)[pc][to] << bonus * 32 / 128;
     }
+}
+
+// Learn whether similar positions fail high more or less often than expected from
+// the static evaluation, depth, side to move and node type
+void update_cutoff_correction(const Position& pos,
+                              Search::Worker& worker,
+                              int             evalDiff,
+                              Depth           depth,
+                              bool            cutNode,
+                              bool            failHigh) {
+    const int depthIdx = std::clamp((depth - 1) / 3, 0, 4);
+    const int diffIdx  = std::clamp(evalDiff, -410, 410) / 10 + 41;
+    i16&      rate     = worker.cutoffRate[pos.side_to_move()][cutNode][depthIdx][diffIdx];
+    const int bonus    = (1024 * failHigh - rate / 32) * std::min(depth, 16) / 128;
+
+    auto&      shared = worker.sharedHistory;
+    const bool q      = pos.pieces(QUEEN);
+
+    shared.pawn_correction_entry(pos).cutPawn[q] << bonus;
+    shared.minor_piece_correction_entry(pos).cutMinor[q] << bonus;
+    shared.nonpawn_correction_entry<WHITE>(pos).cutNonPawnWhite[q] << bonus;
+    shared.nonpawn_correction_entry<BLACK>(pos).cutNonPawnBlack[q] << bonus;
+
+    rate += (32767 * failHigh - rate) / 128;
 }
 
 bool can_probe_tablebase(const Position& pos, Depth depth, const TB::Config& config) {
@@ -822,6 +859,7 @@ void Search::Worker::clear() {
                         h.fill(-553);
 
     ttMoveHistory = -40;
+    cutoffRate.fill(i16(16384));
 
     for (auto& to : continuationCorrectionHistory)
         for (auto& h : to)
@@ -948,7 +986,8 @@ Value Search::Worker::search(
     {
         // Never assume anything about values stored in TT
         unadjustedStaticEval = is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
-        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval       = to_corrected_static_eval(
+          unadjustedStaticEval, correctionValue + cutoff_correction_value(*this, pos));
         // ttValue can be used as a better position evaluation
         eval = supports_eval_adjustment(ttData, ss->staticEval) ? ttData.value : ss->staticEval;
 
@@ -1710,6 +1749,10 @@ moves_loop:  // When in check, search starts here
                        moveCount != 0 ? depth : std::min(MAX_PLY - 1, depth + 6), bestMove,
                        unadjustedStaticEval, tt.generation());
 
+    if (!ss->inCheck && !excludedMove && !is_decisive(bestValue) && !is_decisive(beta))
+        update_cutoff_correction(pos, *this, ss->staticEval - beta, depth, cutNode,
+                                 bestValue >= beta);
+
     // Adjust correction history if the best move is not a capture and
     // the error direction matches whether we are above/below bounds.
     if (!ss->inCheck && !(bestMove && pos.capture(bestMove))
@@ -1799,7 +1842,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         // Never assume anything about values stored in TT
         unadjustedStaticEval = is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
-        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval       = to_corrected_static_eval(
+          unadjustedStaticEval, correctionValue + cutoff_correction_value(*this, pos));
 
         // ttValue can be used as a better position evaluation
         bestValue = supports_eval_adjustment(ttData, ss->staticEval) && !is_decisive(ttData.value)
