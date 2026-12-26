@@ -1478,6 +1478,11 @@ moves_loop:  // When in check, search starts here
             // Decrease/increase reduction for moves with a good/bad history
             r -= ss->statScore * 429 / 4096;
 
+            // Increase/decrease reduction if the opponent's last move has a good/bad history.
+            // Promotions are left out, as statScore does not count the promoted piece.
+            if ((ss - 1)->statScore && (ss - 1)->currentMove.type_of() != PROMOTION)
+                r += (ss - 1)->statScore * 268 / 4096 - (cutNode ? 320 : 950);
+
             if (!capture && alpha != -VALUE_INFINITE && !is_decisive(alpha))
                 r += 3 * std::clamp(alpha - eval, -64, 96);
 
