@@ -131,6 +131,8 @@ struct Stack {
     int                       cutoffCnt;
     int                       reduction;
     int                       priorNMPFailHigh;
+    int                       quietPlies;
+    QuietPathCorrection*      quietPathCorrection;
     Value                     evalRecord;
 };
 

@@ -123,6 +123,18 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
     return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
 }
 
+// Correction learned below the positions that led here by quiet moves only, at most
+// four plies back. Nothing forcing happened since, so their errors likely persist.
+// Counts for less after fewer quiet moves. Kept apart from correction_value(), whose
+// size also sets search margins.
+int quiet_path_correction_value(const Position& pos, const Stack* const ss) {
+    int sum = 0;
+    for (int i = 1; i <= ss->quietPlies; ++i)
+        sum += *(ss - i)->quietPathCorrection;
+
+    return 20000 * (pos.side_to_move() == WHITE ? sum : -sum) / (ss->quietPlies + 1);
+}
+
 // Add correctionHistory value to raw staticEval and guarantee evaluation
 // does not hit the tablebase range.
 Value to_corrected_static_eval(const Value v, const int cv) {
@@ -156,6 +168,9 @@ void update_correction_history(const Position& pos,
         (*(ss - 4)->continuationCorrectionHistory)[pc][to] << bonus * 70 / 128;
         (*(ss - 6)->continuationCorrectionHistory)[pc][to] << bonus * 32 / 128;
     }
+
+    for (int i = 1; i <= ss->quietPlies; ++i)
+        *(ss - i)->quietPathCorrection << (pos.side_to_move() == WHITE ? bonus : -bonus);
 }
 
 bool can_probe_tablebase(const Position& pos, Depth depth, const TB::Config& config) {
@@ -787,6 +802,8 @@ void Search::Worker::do_move(
     ss.currentMove                   = move;
     ss.continuationHistory           = &continuationHistory[ss.inCheck][capture][pc][to];
     ss.continuationCorrectionHistory = &continuationCorrectionHistory[pc][to];
+    (&ss + 1)->quietPlies =
+      capture || givesCheck || ss.inCheck ? 0 : std::min(ss.quietPlies + 1, 4);
 }
 
 void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
@@ -794,6 +811,7 @@ void Search::Worker::do_null_move(Position& pos, Stack* const ss) {
     ss->currentMove                   = Move::null();
     ss->continuationHistory           = &continuationHistory[0][0][NO_PIECE][0];
     ss->continuationCorrectionHistory = &continuationCorrectionHistory[NO_PIECE][0];
+    (ss + 1)->quietPlies              = std::min(ss->quietPlies + 1, 4);
 }
 
 void Search::Worker::undo_move(Position& pos, const Move move) {
@@ -930,6 +948,9 @@ Value Search::Worker::search(
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
 
+    ss->quietPathCorrection = &sharedHistory.quiet_path_correction_entry(posKey).quietPath;
+    prefetch(ss->quietPathCorrection);
+
     ss->ttHit            = ttHit;
     ttData.move          = rootNode ? rootMoves[pvIdx].pv[0] : ttData.move;
     ttData.value         = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
@@ -948,7 +969,8 @@ Value Search::Worker::search(
     {
         // Never assume anything about values stored in TT
         unadjustedStaticEval = is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
-        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval       = to_corrected_static_eval(
+          unadjustedStaticEval, correctionValue + quiet_path_correction_value(pos, ss));
         // ttValue can be used as a better position evaluation
         eval = supports_eval_adjustment(ttData, ss->staticEval) ? ttData.value : ss->staticEval;
 
@@ -1799,7 +1821,8 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
         // Never assume anything about values stored in TT
         unadjustedStaticEval = is_valid(ttData.eval) ? ttData.eval : evaluate(pos);
-        ss->staticEval       = to_corrected_static_eval(unadjustedStaticEval, correctionValue);
+        ss->staticEval       = to_corrected_static_eval(
+          unadjustedStaticEval, correctionValue + quiet_path_correction_value(pos, ss));
 
         // ttValue can be used as a better position evaluation
         bestValue = supports_eval_adjustment(ttData, ss->staticEval) && !is_decisive(ttData.value)
