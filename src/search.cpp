@@ -840,6 +840,9 @@ Value Search::Worker::search(
     constexpr bool rootNode = nodeType == Root;
     const bool     allNode  = !(PvNode || cutNode);
 
+    // The move that made this node fail high, if any
+    ss->cutoffMove = Move::none();
+
     // Dive into quiescence search when the depth reaches zero
     if (depth <= 0)
         return qsearch<PvNode ? PV : NonPV>(pos, ss, alpha, beta);
@@ -1003,6 +1006,8 @@ Value Search::Worker::search(
             // If the ttMove is quiet, update move sorting heuristics on TT hit
             if (ttData.move && ttData.value >= beta)
             {
+                ss->cutoffMove = ttData.move;
+
                 // Bonus for a quiet ttMove that fails high
                 if (!ttCapture)
                     update_quiet_histories(pos, ss, *this, ttData.move, 142 * depth);
@@ -1046,6 +1051,9 @@ Value Search::Worker::search(
             ttWriter.penalize(1);
         }
     }
+
+    // The TT move does not count if its cutoff was not accepted
+    ss->cutoffMove = Move::none();
 
     // Step 7. Tablebases probe
     if (!rootNode && !excludedMove && can_probe_tablebase(pos, depth, tbConfig))
@@ -1242,6 +1250,11 @@ moves_loop:  // When in check, search starts here
 
     int moveCount = 0;
 
+    // The opponent's reply that refuted the last quiet move, and whether the same
+    // reply also refuted the quiet move before it
+    Move refutation         = Move::none();
+    bool repeatedRefutation = false;
+
     // Step 14. Loop through all legal moves until no moves remain
     // or a beta cutoff occurs.
     while ((move = mp.next_move()) != Move::none())
@@ -1378,6 +1391,7 @@ moves_loop:  // When in check, search starts here
             ss->excludedMove = move;
             value = search<NonPV>(pos, ss, singularBeta - 1, singularBeta, singularDepth, cutNode);
             ss->excludedMove = Move::none();
+            ss->cutoffMove   = Move::none();
 
             if (value < singularBeta)
             {
@@ -1493,6 +1507,13 @@ moves_loop:  // When in check, search starts here
         // Apply the computed LMR
         if (depth >= 2 && moveCount > 1)
         {
+            // Reduce quiet moves more if the refutation of the last quiet move still works
+            // after them, mostly when it wins material, and less if they defuse it
+            if (refutation && !capture && !givesCheck)
+                r += pos.legal(refutation) && pos.see_ge(refutation, 0)
+                     ? 1024 * pos.see_ge(refutation, 1) + 512 * repeatedRefutation
+                     : -448 - 256 * repeatedRefutation;
+
             // In general we want to cap the LMR depth search at newDepth, but when
             // reduction is negative, we allow this move a limited search extension
             // beyond the first move depth. To avoid search explosion, extensions
@@ -1567,6 +1588,15 @@ moves_loop:  // When in check, search starts here
         if (threads.stop.load(std::memory_order_relaxed))
             return VALUE_ZERO;
 
+        // Remember the reply that refuted this quiet move, unless it just captured
+        // the moved piece, which says nothing about other moves
+        const Move reply = (ss + 1)->cutoffMove;
+        if (value <= alpha && !capture && !givesCheck && reply && reply.to_sq() != move.to_sq())
+        {
+            repeatedRefutation = reply == refutation;
+            refutation         = reply;
+        }
+
         if (rootNode)
         {
             RootMove& rm = *std::find(rootMoves.begin(), rootMoves.end(), move);
@@ -1623,6 +1653,7 @@ moves_loop:  // When in check, search starts here
                 {
                     // (*Scaler) Infrequent and small updates scale well
                     ss->cutoffCnt += (extension < 2) || PvNode;
+                    ss->cutoffMove = move;
                     break;  // Fail high
                 }
             }
@@ -1787,7 +1818,11 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // At non-PV nodes we check for an early TT cutoff
     if (!PvNode && ttData.depth >= DEPTH_QS && is_valid(ttData.value)
         && (ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER)))
+    {
+        if (ttData.value >= beta)
+            ss->cutoffMove = ttData.move;
         return ttData.value;
+    }
 
     // Step 4. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
@@ -1906,7 +1941,10 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
                 if (value < beta)  // Update alpha here!
                     alpha = value;
                 else
+                {
+                    ss->cutoffMove = move;
                     break;  // Fail high
+                }
             }
         }
     }
