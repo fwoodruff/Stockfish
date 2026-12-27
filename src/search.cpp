@@ -1008,6 +1008,9 @@ Value Search::Worker::search(
                 if (prevSq != SQ_NONE && (ss - 1)->moveCount < 5 && !priorCapture)
                     update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -2240);
             }
+            // Bonus for the quiet move of the previous ply that causes a fail low
+            else if (ttData.value < beta && prevSq != SQ_NONE && !priorCapture)
+                update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, 1000);
 
             // Partial workaround for the graph history interaction problem.
             // For high rule50 counts don't produce transposition table cutoffs.
