@@ -1595,7 +1595,7 @@ moves_loop:  // When in check, search starts here
         int inc = value == bestValue && ss->ply + 2 >= rootDepth && (int(nodes) & 14) == 0
                && !is_win(std::abs(value) + 1);
 
-        if (value + inc > bestValue)
+        if (value + inc > (bestMove ? alpha : bestValue))
         {
             bestValue = value;
 
@@ -1615,6 +1615,11 @@ moves_loop:  // When in check, search starts here
 
                     assert(depth > 0);
                     alpha = value;  // Update alpha here!
+
+                    // Below the root, a later move must be clearly better to replace
+                    // this one, as narrow improvements are not worth verifying.
+                    if (!rootNode && !is_decisive(value))
+                        alpha = std::min(value + 16, beta - 1);
                 }
                 else
                 {
