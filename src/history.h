@@ -163,6 +163,7 @@ struct CorrectionBundle {
     StatsEntry<T, D, true> minor;
     StatsEntry<T, D, true> nonPawnWhite;
     StatsEntry<T, D, true> nonPawnBlack;
+    StatsEntry<T, D, true> children;  // Indexed by the parent position
 
     void fill(T val) {
         pawn[0]      = val;
@@ -170,8 +171,11 @@ struct CorrectionBundle {
         minor        = val;
         nonPawnWhite = val;
         nonPawnBlack = val;
+        children     = 0;
     }
 };
+
+using ChildCorrection = StatsEntry<i16, CORRECTION_HISTORY_LIMIT, true>;
 
 using UnifiedCorrectionHistory =
   DynStats<CorrectionBundle<i16, CORRECTION_HISTORY_LIMIT>, CORRHIST_BASE_SIZE>;
@@ -235,6 +239,8 @@ struct SharedHistories {
     const auto& nonpawn_correction_entry(const Position& pos) const {
         return correctionHistory[pos.non_pawn_key(c) & sizeMinus1];
     }
+
+    auto& child_correction_entry(Key key) { return correctionHistory[key & sizeMinus1].children; }
 
     UnifiedCorrectionHistory               correctionHistory;
     LargePagePtr<ContinuationHistoryBlock> continuationHistoryBlock;

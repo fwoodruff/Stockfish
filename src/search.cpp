@@ -119,8 +119,9 @@ int correction_value(const Worker& w, const Position& pos, const Stack* const ss
             + 8337 * (*(ss - 4)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
             + 6237 * (*(ss - 6)->continuationCorrectionHistory)[pos.piece_on(m.to_sq())][m.to_sq()]
           : 76511;
+    const int sibcv = ss->ply ? int(*(ss - 1)->childCorrection) : 0;
 
-    return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + cntcv;
+    return 14120 * pcv + 9650 * micv + 12401 * (wnpcv + bnpcv) + 20000 * sibcv + cntcv;
 }
 
 // Add correctionHistory value to raw staticEval and guarantee evaluation
@@ -147,6 +148,9 @@ void update_correction_history(const Position& pos,
     shared.minor_piece_correction_entry(pos).minor << bonus * 144 / 128;
     shared.nonpawn_correction_entry<WHITE>(pos).nonPawnWhite << bonus * nonPawnWeight / 128;
     shared.nonpawn_correction_entry<BLACK>(pos).nonPawnBlack << bonus * nonPawnWeight / 128;
+
+    if (ss->ply)
+        *(ss - 1)->childCorrection << bonus;
 
     if (m.is_ok())
     {
@@ -924,6 +928,7 @@ Value Search::Worker::search(
     // Step 4. Transposition table lookup
     const Key posKey               = pos.key();
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
+    ss->childCorrection            = &sharedHistory.child_correction_entry(posKey);
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
 
@@ -1775,6 +1780,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Step 3. Transposition table lookup
     const Key posKey               = pos.key();
     auto [ttHit, ttData, ttWriter] = tt.probe(posKey);
+    ss->childCorrection            = &sharedHistory.child_correction_entry(posKey);
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
 

@@ -103,6 +103,7 @@ struct Stack {
     int                       cutoffCnt;
     int                       reduction;
     int                       priorNMPFailHigh;
+    ChildCorrection*          childCorrection;
     Value                     evalRecord;
 };
 
