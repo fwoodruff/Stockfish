@@ -1030,7 +1030,15 @@ Value Search::Worker::search(
                     return ttData.value;
             }
         }
-        // Case B: No cutoff, but depth was sufficient, so the bound points the wrong way.
+        // Case B: TT entry falls just short of a cutoff. Searching again would mostly
+        // confirm it, and be off by no more than a few points otherwise. Draw scores
+        // are exact, so there is no noise to allow for.
+        else if (cutNode && ttData.bound == BOUND_LOWER && ttData.value >= beta - 20
+                 && std::abs(ttData.value) > 1 && !is_decisive(ttData.value) && !is_decisive(beta)
+                 && pos.rule50_count() < 96)
+            return beta;
+
+        // Case C: No cutoff, but depth was sufficient, so the bound points the wrong way.
         else if (depth > 5)
         {
             assert(!(ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER)));
