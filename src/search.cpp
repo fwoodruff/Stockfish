@@ -2056,6 +2056,12 @@ void update_all_stats(const Position& pos,
     if ((ss - 1)->moveCount == 1 + (ss - 1)->ttHit && !pos.captured_piece())
         update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -malus * 704 / 1024);
 
+    // Penalty for a later quiet move of the previous ply that gets refuted by
+    // the first move tried.
+    else if ((ss - 1)->moveCount > 1 + (ss - 1)->ttHit && !pos.captured_piece()
+             && quietsSearched.size() + capturesSearched.size() == 0)
+        update_continuation_histories(ss - 1, pos.piece_on(prevSq), prevSq, -600);
+
     // Decrease stats for all non-best capture moves
     for (const Move move : capturesSearched)
         capture_entry(captureHistory, pos, move, threats) << -malus * 1380 / 1024;
@@ -2085,7 +2091,7 @@ void update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus) {
                 positiveCount++;
 
             int multiplier = CMHCMultipliers[positiveCount];
-            historyEntry << bonus * weight * multiplier / 65536 + 73 * (i < 2);
+            historyEntry << (bonus * multiplier + 12800) * weight / 65536 + 73 * (i < 2);
         }
     }
 }
