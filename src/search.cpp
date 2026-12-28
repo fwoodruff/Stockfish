@@ -927,10 +927,33 @@ Value Search::Worker::search(
 
     assert(ttHit || (ttData.move == Move::none() && ttData.value == VALUE_NONE));
 
-    ss->ttHit            = ttHit;
-    ttData.move          = rootNode ? rootMoves[pvIdx].pv[0] : ttData.move;
-    ttData.value         = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
-    ss->ttPv             = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
+    ss->ttHit    = ttHit;
+    ttData.move  = rootNode ? rootMoves[pvIdx].pv[0] : ttData.move;
+    ttData.value = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
+    ss->ttPv     = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
+
+    // If the entry gives no cutoff, try the deeper one it replaced, but only for the
+    // outcome we expect at this node, and not if the newer entry points the other way.
+    if (!PvNode && !excludedMove && ttHit && depth > 2)
+    {
+        const auto points_to = [&](const TTData& tte, bool failHigh) {
+            return is_valid(tte.value) && (tte.value >= beta) == failHigh
+                && (tte.bound & (failHigh ? BOUND_LOWER : BOUND_UPPER));
+        };
+        const auto gives_cutoff = [&](const TTData& tte) {
+            return points_to(tte, cutNode) && tte.depth > depth - (tte.value <= beta);
+        };
+
+        if (!gives_cutoff(ttData) && !points_to(ttData, !cutNode))
+        {
+            auto [found, deeper] = ttWriter.deeper(posKey);
+            deeper.value         = value_from_tt(deeper.value, ss->ply, pos.rule50_count());
+
+            if (found && gives_cutoff(deeper))
+                ttData = deeper;
+        }
+    }
+
     const bool ttCapture = ttData.move && pos.capture_stage(ttData.move);
 
     // Step 5. Static evaluation of the position

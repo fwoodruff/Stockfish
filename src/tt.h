@@ -66,13 +66,17 @@ struct TTData {
 
 // This is used to make racy, non-atomic writes to the global TT. Writes are
 // not "guaranteed": for chess reasons, we may decide the new data is less
-// important than the old.
+// important than the old. When a shallower result replaces a deeper one for the
+// same position, we may keep both: probe() finds the new one, deeper() the old one.
 struct TTWriter {
    public:
     void write(Key k, Value v, bool pv, Bound b, Depth d, Move m, Value ev, u8 generation8);
     void penalize(int penalty);  // decrement stored depth by the penalty
+    std::tuple<bool, TTData> deeper(Key k) const;
 
    private:
+    void keep_deeper(Key k, u8 generation8);
+
     friend class TranspositionTable;
     Cluster* cluster;
     int      index;

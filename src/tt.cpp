@@ -79,6 +79,9 @@ struct TTEntry {
     // Return TT entry age
     u8 relative_age(const u8 curr_generation) const;
 
+    // The value of an entry is its depth minus 8 times its relative age
+    int worth(const u8 curr_generation) const { return depth8 - 8 * relative_age(curr_generation); }
+
    private:
     friend class TranspositionTable;
     friend struct TTWriter;
@@ -115,24 +118,33 @@ static_assert(sizeof(Cluster) == 32, "Suboptimal Cluster size");
 void TTWriter::write(
   Key k, Value v, bool pv, Bound b, Depth d, Move m, Value ev, u8 curr_generation) {
 
-    const int shift   = KeyBits * index;
-    const u64 keys    = cluster->keys;
-    const u64 keyDiff = ((keys >> shift) ^ k) & KeyMask;
-    auto&     entry   = cluster->entry[index];
+    const int shift    = KeyBits * index;
+    const u64 keys     = cluster->keys;
+    const u64 keyDiff  = ((keys >> shift) ^ k) & KeyMask;
+    const u8  oldDepth = cluster->entry[index].depth8;
+
+    // Overwrite less valuable entries (cheapest checks first)
+    const bool overwrite = b == BOUND_EXACT || keyDiff || d - DEPTH_NONE + 2 * pv > oldDepth - 4
+                        || cluster->entry[index].relative_age(curr_generation);
+
+    if (overwrite && !keyDiff && d - DEPTH_NONE < oldDepth)
+        keep_deeper(k, curr_generation);
+
+    auto& entry = cluster->entry[index];
 
     // Preserve the old ttmove if we don't have a new one
     if (m || keyDiff)
         entry.move16 = m;
 
-    // Overwrite less valuable entries (cheapest checks first)
-    if (b == BOUND_EXACT || keyDiff || d - DEPTH_NONE + 2 * pv > entry.depth8 - 4
-        || entry.relative_age(curr_generation))
+    if (overwrite)
     {
         assert(d > DEPTH_NONE);
         assert(d - DEPTH_NONE < 256);
         assert(curr_generation <= GENERATION_MASK);  // TT::new_search() plays nice
 
-        cluster->keys   = keys ^ (keyDiff << shift);
+        if (keyDiff)
+            cluster->keys = keys ^ (keyDiff << shift);
+
         entry.depth8    = u8(d - DEPTH_NONE);
         entry.genBound8 = u8(curr_generation | b << BOUND_SHIFT | u8(pv) << PV_SHIFT);
         entry.value16   = i16(v);
@@ -151,6 +163,44 @@ void TTWriter::write(
         if (std::abs(v16) < VALUE_INFINITE && is_decisive(v16))
             entry.depth8 = std::max(int(entry.depth8) - 1, 0);
     }
+}
+
+// Copies the entry we are about to overwrite to another slot of the cluster, unless
+// that slot holds something more valuable. Of the two copies we then overwrite the
+// first, as that is the one probe() returns.
+void TTWriter::keep_deeper(Key k, u8 curr_generation) {
+
+    const u64  keys     = cluster->keys;
+    const auto same_key = [&](int i) { return !(((keys >> (KeyBits * i)) ^ k) & KeyMask); };
+    const auto worth    = [&](int i) { return cluster->entry[i].worth(curr_generation); };
+
+    int       other = (index + 1) % ClusterSize;
+    const int third = (index + 2) % ClusterSize;
+
+    // Keep at most two entries for the same position
+    if (!same_key(other) && (same_key(third) || worth(third) < worth(other)))
+        other = third;
+
+    if (worth(other) >= worth(index))
+        return;
+
+    const int shift       = KeyBits * other;
+    cluster->entry[other] = cluster->entry[index];
+    cluster->keys         = (keys & ~(KeyMask << shift)) | ((k & KeyMask) << shift);
+    index                 = std::min(index, other);
+}
+
+// Looks for a second entry for the same position, see keep_deeper()
+std::tuple<bool, TTData> TTWriter::deeper(Key k) const {
+
+    const u64 keys = cluster->keys;
+
+    for (int i = index + 1; i < ClusterSize; ++i)
+        if (!(((keys >> (KeyBits * i)) ^ k) & KeyMask))
+            if (const u8 depth = cluster->entry[i].depth8)
+                return {true, cluster->entry[i].read(depth)};
+
+    return {false, TTData{Move::none(), VALUE_NONE, VALUE_NONE, DEPTH_NONE, BOUND_NONE, false}};
 }
 
 // Returns this entry's age. We count generations like clocks count hours,
@@ -267,8 +317,7 @@ u8 TranspositionTable::generation() const { return generation8; }
 // Looks up the current position in the transposition table. Calling probe(key)
 // returns true if the key is found (which may be a collision) and has non-null
 // data. Otherwise, it returns false and a pointer to an empty or least valuable
-// TTEntry to be replaced later. The value of an entry is its depth minus 8 times
-// its relative age.
+// TTEntry to be replaced later.
 std::tuple<bool, TTData, TTWriter> TranspositionTable::probe(const Key key) const {
 
     Cluster* const cluster = get_cluster(key);
@@ -299,10 +348,10 @@ std::tuple<bool, TTData, TTWriter> TranspositionTable::probe(const Key key) cons
 
     // Find an entry to be replaced according to the replacement strategy
     int replace      = 0;
-    int replaceValue = tte[0].depth8 - 8 * tte[0].relative_age(generation8);
+    int replaceValue = tte[0].worth(generation8);
     for (int i = 1; i < ClusterSize; ++i)
     {
-        const int value = tte[i].depth8 - 8 * tte[i].relative_age(generation8);
+        const int value = tte[i].worth(generation8);
         if (replaceValue > value)
         {
             replace      = i;
