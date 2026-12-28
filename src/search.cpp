@@ -810,6 +810,7 @@ void Search::Worker::clear() {
     // The constant-size continuation history is initialized by thread 0 of each NUMA node.
     sharedHistory.correctionHistory.clear_range(-5, numaThreadIdx, numaTotal);
     sharedHistory.pawnHistory.clear_range(-1292, numaThreadIdx, numaTotal);
+    sharedHistory.setupHistory.clear_range(-600, numaThreadIdx, numaTotal);
 
     if (numaThreadIdx == 0)
         for (bool inCheck : {false, true})
@@ -1090,7 +1091,10 @@ Value Search::Worker::search(
         mainHistory[~us][(ss - 1)->currentMove.raw()] << evalDiff * 10;
         if (!ttHit && type_of(pos.piece_on(prevSq)) != PAWN
             && (ss - 1)->currentMove.type_of() != PROMOTION)
+        {
             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << evalDiff * 14;
+            sharedHistory.setup_entry(pos, us)[pos.piece_on(prevSq)][prevSq] << evalDiff * 14;
+        }
     }
 
 
@@ -1225,9 +1229,8 @@ moves_loop:  // When in check, search starts here
         && !is_decisive(beta) && is_valid(ttData.value) && !is_decisive(ttData.value) && !seekMate)
         return probCutBeta;
 
-    const PieceToHistory* contHist[] = {
-      (ss - 1)->continuationHistory, (ss - 2)->continuationHistory, (ss - 3)->continuationHistory,
-      (ss - 4)->continuationHistory, (ss - 5)->continuationHistory, (ss - 6)->continuationHistory};
+    const PieceToHistory* contHist[] = {(ss - 1)->continuationHistory,
+                                        (ss - 2)->continuationHistory};
 
 
     MovePicker mp(pos, ttData.move, depth, &mainHistory, &lowPlyHistory, &captureHistory, contHist,
@@ -1676,7 +1679,11 @@ moves_loop:  // When in check, search starts here
         mainHistory[~us][(ss - 1)->currentMove.raw()] << scaledBonus * 212 / 32768;
 
         if (type_of(pos.piece_on(prevSq)) != PAWN && (ss - 1)->currentMove.type_of() != PROMOTION)
+        {
             sharedHistory.pawn_entry(pos)[pos.piece_on(prevSq)][prevSq] << scaledBonus * 329 / 8192;
+            sharedHistory.setup_entry(pos, us)[pos.piece_on(prevSq)][prevSq]
+              << scaledBonus * 329 / 8192;
+        }
     }
 
     // Bonus for the prior capture that caused the fail low
@@ -2103,6 +2110,9 @@ void update_quiet_histories(
 
     workerThread.sharedHistory.pawn_entry(pos)[pos.moved_piece(move)][move.to_sq()]
       << bonus * (bonus > -5 ? 1056 : 423) / 1024;
+
+    workerThread.sharedHistory.setup_entry(pos, ~us)[pos.moved_piece(move)][move.to_sq()]
+      << bonus * 5 / 4;
 }
 }
 

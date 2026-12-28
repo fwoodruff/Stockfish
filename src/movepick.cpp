@@ -459,15 +459,40 @@ ExtMove* MovePicker::generate_and_score() {
 
     const Color us = pos.side_to_move();
 
-    [[maybe_unused]] Bitboard threatByLesser[KING + 1];
+    // Squares where a piece hangs, before and after its move
+    [[maybe_unused]] Bitboard hangsFrom[KING + 1], hangsTo[KING + 1];
     if constexpr (Type == QUIETS)
     {
-        threatByLesser[PAWN]   = 0;
-        threatByLesser[KNIGHT] = threatByLesser[BISHOP] = pos.threats_by(PAWN);
-        threatByLesser[ROOK] =
-          pos.threats_by(KNIGHT) | pos.threats_by(BISHOP) | threatByLesser[KNIGHT];
-        threatByLesser[QUEEN] = pos.threats_by(ROOK) | threatByLesser[ROOK];
-        threatByLesser[KING]  = 0;
+        // Squares we attack at least once and at least twice
+        const Bitboard pawns = pos.pieces(us, PAWN);
+        const Bitboard west  = shift(pawns, us == WHITE ? NORTH_WEST : SOUTH_WEST);
+        const Bitboard east  = shift(pawns, us == WHITE ? NORTH_EAST : SOUTH_EAST);
+        Bitboard       once  = west | east;
+        Bitboard       twice = west & east;
+
+        for (PieceType pt = KNIGHT; pt <= KING; ++pt)
+            for (Bitboard b = pos.pieces(us, pt); b;)
+            {
+                const Bitboard attacks = Attacks::attacks_bb(pt, pop_lsb(b), pos.pieces());
+                twice |= once & attacks;
+                once |= attacks;
+            }
+
+        // Threatened by a lesser piece
+        hangsFrom[PAWN]   = 0;
+        hangsFrom[KNIGHT] = hangsFrom[BISHOP] = pos.threats_by(PAWN);
+        hangsFrom[ROOK]  = pos.threats_by(KNIGHT) | pos.threats_by(BISHOP) | hangsFrom[KNIGHT];
+        hangsFrom[QUEEN] = pos.threats_by(ROOK) | hangsFrom[ROOK];
+        hangsFrom[KING] = hangsTo[KING] = 0;
+
+        // Threatened by any piece and undefended. All pieces but pawns attack the
+        // square they move to themselves.
+        const Bitboard threats = pos.threats_by(ALL_PIECES);
+        for (PieceType pt = PAWN; pt <= QUEEN; ++pt)
+        {
+            hangsTo[pt] = hangsFrom[pt] | (threats & ~(pt == PAWN ? once : twice));
+            hangsFrom[pt] |= threats & ~once;
+        }
     }
 
     const MoveList<Type> ml(pos);  // move generation
@@ -475,13 +500,11 @@ ExtMove* MovePicker::generate_and_score() {
     [[maybe_unused]] const Bitboard threats =
       Type == CAPTURES && ml.size() ? pos.threats_by(ALL_PIECES) : 0;
 
-    const auto* mainHist = Type != CAPTURES ? &(*mainHistory)[us] : nullptr;
-    const auto* pawnHist = Type == QUIETS ? &sharedHistory->pawn_entry(pos) : nullptr;
-    const auto* ch0      = Type != CAPTURES ? continuationHistory[0] : nullptr;
-    const auto* ch1      = Type == QUIETS ? continuationHistory[1] : nullptr;
-    const auto* ch2      = Type == QUIETS ? continuationHistory[2] : nullptr;
-    const auto* ch3      = Type == QUIETS ? continuationHistory[3] : nullptr;
-    const auto* ch5      = Type == QUIETS ? continuationHistory[5] : nullptr;
+    const auto* mainHist  = Type != CAPTURES ? &(*mainHistory)[us] : nullptr;
+    const auto* pawnHist  = Type == QUIETS ? &sharedHistory->pawn_entry(pos) : nullptr;
+    const auto* setupHist = Type == QUIETS ? &sharedHistory->setup_entry(pos, ~us) : nullptr;
+    const auto* ch0       = Type != CAPTURES ? continuationHistory[0] : nullptr;
+    const auto* ch1       = Type == QUIETS ? continuationHistory[1] : nullptr;
     const auto* lph =
       Type == QUIETS && ply < LOW_PLY_HISTORY_SIZE ? &(*lowPlyHistory)[ply] : nullptr;
 
@@ -508,15 +531,13 @@ ExtMove* MovePicker::generate_and_score() {
             // histories
             int value = 2 * (*mainHist)[m.raw()];
             value += 2 * (*pawnHist)[pc][to];
+            value += 2 * (*setupHist)[pc][to];
             value += (*ch0)[pc][to];
             value += (*ch1)[pc][to];
-            value += (*ch2)[pc][to];
-            value += (*ch3)[pc][to];
-            value += (*ch5)[pc][to];
 
-            // penalty for moving to a square threatened by a lesser piece
-            // or bonus for escaping an attack by a lesser piece.
-            const int delta = bool(threatByLesser[pt] & from) - bool(threatByLesser[pt] & to);
+            // penalty for moving to a square where the piece hangs
+            // or bonus for moving a hanging piece.
+            const int delta = bool(hangsFrom[pt] & from) - bool(hangsTo[pt] & to);
             value += ScaledPieceValue<20>[pt] * delta;
 
             if (lph)

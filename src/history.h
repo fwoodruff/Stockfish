@@ -150,7 +150,8 @@ using PieceToHistory = AtomicStats<i16, 30000, PIECE_NB, SQUARE_NB>;
 // PieceToHistory instead of ButterflyBoards.
 using ContinuationHistory = MultiArray<PieceToHistory, PIECE_NB, SQUARE_NB>;
 
-// PawnHistory is addressed by the pawn structure and a move's [piece][to]
+// PawnHistory is addressed by the pawn structure and a move's [piece][to]. The setup
+// history has the same layout, but is addressed by where the opponent's pieces stand.
 using PawnHistory = DynStats<AtomicStats<i16, 8192, PIECE_NB, SQUARE_NB>, PAWN_HISTORY_BASE_SIZE>;
 
 // Correction histories record differences between the static evaluation of
@@ -196,7 +197,8 @@ struct SharedHistories {
     SharedHistories(usize threadCount) :
         correctionHistory(threadCount),
         continuationHistoryBlock(make_unique_large_page<ContinuationHistoryBlock>()),
-        pawnHistory(threadCount) {
+        pawnHistory(threadCount),
+        setupHistory(threadCount) {
         assert((threadCount & (threadCount - 1)) == 0 && threadCount != 0);
         sizeMinus1         = correctionHistory.get_size() - 1;
         pawnHistSizeMinus1 = pawnHistory.get_size() - 1;
@@ -211,6 +213,13 @@ struct SharedHistories {
     }
     const auto& pawn_entry(const Position& pos) const {
         return pawnHistory[pos.pawn_key() >> 1 & pawnHistSizeMinus1];
+    }
+
+    auto& setup_entry(const Position& pos, Color them) {
+        return setupHistory[pos.non_pawn_key(them) >> 1 & pawnHistSizeMinus1];
+    }
+    const auto& setup_entry(const Position& pos, Color them) const {
+        return setupHistory[pos.non_pawn_key(them) >> 1 & pawnHistSizeMinus1];
     }
 
     auto& pawn_correction_entry(const Position& pos) {
@@ -239,6 +248,7 @@ struct SharedHistories {
     UnifiedCorrectionHistory               correctionHistory;
     LargePagePtr<ContinuationHistoryBlock> continuationHistoryBlock;
     PawnHistory                            pawnHistory;
+    PawnHistory                            setupHistory;
 
 
    private:
