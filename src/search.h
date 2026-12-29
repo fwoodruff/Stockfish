@@ -99,6 +99,7 @@ struct Stack {
     bool                      inCheck;
     bool                      ttPv;
     bool                      ttHit;
+    bool                      cutNode;
     bool                      followPV;
     int                       cutoffCnt;
     int                       reduction;

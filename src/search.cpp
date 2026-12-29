@@ -870,6 +870,7 @@ Value Search::Worker::search(
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers();
     ss->moveCount = 0;
+    ss->cutNode   = cutNode;
     ss->followPV =
       rootNode
       || ((ss - 1)->followPV && static_cast<usize>(ss->ply - 1) < lastIterationIdxPV.size()
@@ -990,8 +991,13 @@ Value Search::Worker::search(
 
     // Step 6. At non-PV nodes we check for an early TT cutoff. Note that we
     //         always check the validity of the TT value because of access races.
+    //         A late quiet move that was clearly refuted near the main line rarely
+    //         recovers, so there its refutation may be up to 3 plies too shallow.
+    const bool clearRefutation = cutNode && (ss - 1)->ttPv && !(ss - 1)->cutNode
+                              && (ss - 1)->moveCount > 3 && !priorCapture && !ss->inCheck
+                              && (ttData.bound & BOUND_LOWER) && ttData.value >= beta + 40;
     if (!PvNode && !excludedMove && is_valid(ttData.value)
-        && ttData.depth > depth - (ttData.value <= beta))
+        && ttData.depth > depth - (ttData.value <= beta) - 4 * clearRefutation)
     {
         // Case A: TT entry can produce a cutoff
         if ((ttData.bound & (ttData.value >= beta ? BOUND_LOWER : BOUND_UPPER))
