@@ -907,6 +907,8 @@ Value Search::Worker::search(
     const bool  priorCapture   = pos.captured_piece();
     const Move  excludedMove   = ss->excludedMove;
     const int   priorReduction = (ss - 1)->reduction;
+    // A reduced search of this position has just beaten the alpha of the parent
+    const bool surprise = (ss - 1)->reSearch && depth >= 8;
 
     const Square prevSq = (ss - 1)->currentMove.is_ok() ? (ss - 1)->currentMove.to_sq() : SQ_NONE;
     (ss - 1)->reduction = 0;
@@ -1170,7 +1172,7 @@ Value Search::Worker::search(
     // Step 11. Internal iterative reductions
     // At sufficient depth, reduce depth for PV/Cut nodes without a TTMove.
     // (*Scaler) Making IIR more aggressive scales poorly.
-    if (!allNode && depth >= 6 && !ttData.move)
+    if (!allNode && depth >= 6 && !ttData.move && !surprise)
         depth--;
 
     // Step 12. ProbCut
@@ -1483,6 +1485,10 @@ moves_loop:  // When in check, search starts here
             // When seeking a mate, reduce non-checking moves more and checking moves less
             if (seekMate && r > 0)
                 r += (givesCheck ? -r : r) / 4;
+
+            // Reduce less in the re-search of a surprising move
+            if (surprise)
+                r -= 2048;
         }
 
         // Apply the computed LMR
@@ -1511,7 +1517,11 @@ moves_loop:  // When in check, search starts here
                 newDepth += doDeeperSearch - doShallowerSearch;
 
                 if (newDepth > d)
+                {
+                    ss->reSearch = true;
                     value = -search<NonPV>(pos, ss + 1, -(alpha + 1), -alpha, newDepth, !cutNode);
+                    ss->reSearch = false;
+                }
 
                 // Post LMR continuation history updates
                 update_continuation_histories(ss, movedPiece, move.to_sq(), 1305);
