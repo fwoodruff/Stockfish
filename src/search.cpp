@@ -129,6 +129,11 @@ Value to_corrected_static_eval(const Value v, const int cv) {
     return std::clamp(v + cv / 131072, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 }
 
+// Returns the lowest alpha >= v on a coarse grid shared by all main search windows,
+// so that a bound stored in the TT is more often the one asked for later. Grid values
+// are 4 mod 9, hence (-beta, -alpha) is on the grid whenever (alpha, beta) is.
+Value to_window_grid(const Value v) { return v + (9 * 4000 + 4 - v) % 9; }
+
 bool supports_eval_adjustment(const TTData& ttData, Value staticEval) {
     return is_valid(ttData.value)
         && (ttData.bound & (ttData.value > staticEval ? BOUND_LOWER : BOUND_UPPER));
@@ -709,6 +714,13 @@ void Search::Worker::search_aspiration_window(Stack* ss, usize multiPV, int sear
     int failedHighCnt = 0;
     while (true)
     {
+        // Round both bounds to the nearest grid value, which keeps the average width
+        if (alpha > VALUE_TB_LOSS_IN_MAX_PLY && beta < VALUE_TB_WIN_IN_MAX_PLY)
+        {
+            alpha = to_window_grid(alpha - 4);
+            beta  = to_window_grid(beta - 5) + 1;
+        }
+
         // Adjust the effective depth searched, but ensure at least one
         // effective increment for every four searchAgain steps (see issue #2717).
         const Depth adjustedDepth =
@@ -1592,7 +1604,7 @@ moves_loop:  // When in check, search starts here
         int inc = value == bestValue && ss->ply + 2 >= rootDepth && (int(nodes) & 14) == 0
                && !is_win(std::abs(value) + 1);
 
-        if (value + inc > bestValue)
+        if (value + inc > (bestMove ? alpha : bestValue))
         {
             bestValue = value;
 
@@ -1611,7 +1623,10 @@ moves_loop:  // When in check, search starts here
                         depth -= 3;
 
                     assert(depth > 0);
-                    alpha = value;  // Update alpha here!
+
+                    // Update alpha here! A later move must reach the next grid point,
+                    // as narrow improvements are not worth verifying.
+                    alpha = is_decisive(value) ? value : std::min(to_window_grid(value), beta - 1);
                 }
                 else
                 {
