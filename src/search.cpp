@@ -870,6 +870,7 @@ Value Search::Worker::search(
     // Step 1. Initialize node
     ss->inCheck   = pos.checkers();
     ss->moveCount = 0;
+    ss->extension = 0;
     ss->followPV =
       rootNode
       || ((ss - 1)->followPV && static_cast<usize>(ss->ply - 1) < lastIterationIdxPV.size()
@@ -932,6 +933,10 @@ Value Search::Worker::search(
     ttData.value         = value_from_tt(ttData.value, ss->ply, pos.rule50_count());
     ss->ttPv             = excludedMove ? ss->ttPv : PvNode || ttData.is_pv;
     const bool ttCapture = ttData.move && pos.capture_stage(ttData.move);
+
+    // A former PV node needs no special care after a multiple extension
+    if (!PvNode && !excludedMove && (ss - 1)->extension >= 2)
+        ss->ttPv = false;
 
     // Step 5. Static evaluation of the position
     Value unadjustedStaticEval = VALUE_NONE;
@@ -1428,6 +1433,7 @@ moves_loop:  // When in check, search starts here
         do_move(pos, move, givesCheck, capture, *ss);
 
         // Add extension to new depth
+        ss->extension = extension;
         newDepth += extension;
 
         // Step 18. Compute and apply late moves reductions/extensions (LMR)
