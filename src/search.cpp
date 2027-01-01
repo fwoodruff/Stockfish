@@ -1042,6 +1042,12 @@ Value Search::Worker::search(
         }
     }
 
+    // Lines that have already run far beyond the nominal depth are searched a
+    // ply less, so that they do not eat the nodes of the rest of the tree.
+    if (!PvNode && !excludedMove && !ss->inCheck && depth >= 7 && depth + ss->ply >= rootDepth + 12
+        && !is_decisive(eval) && !is_decisive(beta))
+        depth--;
+
     // Step 7. Tablebases probe
     if (!rootNode && !excludedMove && can_probe_tablebase(pos, depth, tbConfig))
     {
