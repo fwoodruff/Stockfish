@@ -967,10 +967,11 @@ Value Search::Worker::search(
     improving                = ss->staticEval > (ss - 2)->staticEval;
     opponentWorsening        = staticEvalDiff > 0;
 
-    // Hindsight adjustment of reductions based on static evaluation difference
-    if (priorReduction >= 3 && !opponentWorsening)
-        depth++;
-    if (priorReduction >= 2 && depth >= 2 && staticEvalDiff > 166)
+    // Hindsight adjustment of reductions. Give back a third of a large reduction if
+    // the static evaluation went up with the move or still beats alpha after it.
+    if (priorReduction >= 3 && (!opponentWorsening || ss->staticEval < beta))
+        depth += std::min(priorReduction / 3, 2);
+    else if (priorReduction >= 2 && depth >= 2 && staticEvalDiff > 166)
         depth--;
 
     // A reduced move whose static eval gain beats that of every reduced
